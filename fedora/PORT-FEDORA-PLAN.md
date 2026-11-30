@@ -4,7 +4,7 @@
 > Este plan describe cómo llevarlo a Fedora 43 Workstation nativo.
 > Repo base: `https://github.com/Denkishi/ssbu-recomp` @ `ef71ec6`.
 > PC referencia: Ryzen 5 5500, 31.9 GB RAM, RX 9060 XT (amdgpu + radv Vulkan 1.4.341), Btrfs, Wayland, PipeWire, SELinux Enforcing.
-> Carpeta unificada: `/mnt/CrucialP3/Juegos/Emuladores/Nintendo Switch/SSBU-Recomp/`
+> Carpeta del proyecto: `SSBU-Recomp/` (junto a `dump/`, `recomp-os/`, `userdata/`).
 > Prohibido Flatpak en este sistema. Todo vía RPM (`dnf5`), RPM Fusion, Copr.
 
 ---

@@ -1,6 +1,6 @@
 #!/bin/bash
-# SSBU-Recomp en Fedora: build Linux nativo de recomp-os/ (upstream OpenSmash-Ultimate + 13.0.2, rama fedora-1302).
-# Saves en userdata/ (enlace a ~/.local/share/ssbu-recomp/userdata).
+# SSBU-Recomp en Linux: lanza el build nativo (scripts/setup.py --target linux) del repositorio.
+# Saves: ./userdata junto al lanzador si existe; si no, ~/.local/share/ssbu-recomp/userdata.
 #
 # Log de cada partida: ~/.local/state/ssbu-recomp/<fecha-hora>.log (se guardan los 10 últimos)
 # y ~/.local/share/ssbu-recomp/last_run.log (lo que usa scripts/linux/collect_logs_linux.sh).
@@ -15,11 +15,21 @@
 # Propias del lanzador:
 #   SSBU_PREFETCH=0    no precargar en RAM caché de shaders y binarios
 #   SSBU_GAMEMODE=0    sin gamemoderun
-# Gráficos: recomp-os/build-linux/config/graphics.ini (shader_prepare = first_run, shader_load = start = óptimo).
-cd "$(dirname "$(readlink -f "$0")")" || exit 1
-
-BUILD=recomp-os/build-linux
-U="${SSBU_USERDATA:-userdata}"
+#   SSBU_USERDATA=<carpeta>  saves en otra carpeta
+# Gráficos: <repo>/build-linux/config/graphics.ini (shader_prepare = first_run, shader_load = start = óptimo).
+#
+# Funciona desde fedora/ dentro del repositorio o copiado a la carpeta que contiene el repositorio como recomp-os/.
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+if   [ -f "$HERE/recomp-os/scripts/run.py" ]; then REPO="$HERE/recomp-os"
+elif [ -f "$HERE/../scripts/run.py" ];        then REPO="$(cd "$HERE/.." && pwd)"
+else echo "no encuentro el repositorio (scripts/run.py) junto a $HERE"; exit 1; fi
+BUILD="$REPO/build-linux"
+[ -x "$BUILD/work/ssbu_native" ] || { echo "falta el build: deps/venv/bin/python scripts/setup.py --target linux --dump <tu dump> (ver fedora/README.md)"; exit 1; }
+cd "$HERE" || exit 1
+# saves: ./userdata si existe junto al lanzador, si no la carpeta por defecto del juego
+if [ -n "$SSBU_USERDATA" ]; then U="$SSBU_USERDATA"
+elif [ -e "$HERE/userdata" ]; then U="$HERE/userdata"
+else U="${XDG_DATA_HOME:-$HOME/.local/share}/ssbu-recomp/userdata"; mkdir -p "$U"; fi
 
 # caché de shaders de Mesa grande: que no expulse los pipelines del juego
 export MESA_SHADER_CACHE_MAX_SIZE=${MESA_SHADER_CACHE_MAX_SIZE:-8G}
@@ -50,7 +60,7 @@ ls -1t "$LOGDIR"/*.log 2>/dev/null | tail -n +10 | while read -r old; do rm -f "
 # restos de una partida cerrada a la fuerza: el juego escribe en <carpeta>.work.<pid> y renombra al terminar
 find "$U"/ -maxdepth 1 -name "*.work.*" -mmin +60 -exec rm -rf {} + 2>/dev/null
 
-RUN=(recomp-os/deps/venv/bin/python recomp-os/scripts/run.py --linux --userdata "$U" "${ENVS[@]}" "$@")
+RUN=("$REPO/deps/venv/bin/python" "$REPO/scripts/run.py" --linux --userdata "$U" "${ENVS[@]}" "$@")
 # gamemode: renice y gobernador performance mientras dura la partida
 # (con nice negativo el runtime sí puede subir la prioridad de los hilos del juego)
 if [ "${SSBU_GAMEMODE:-1}" = "1" ] && command -v gamemoderun >/dev/null 2>&1; then
@@ -58,7 +68,7 @@ if [ "${SSBU_GAMEMODE:-1}" = "1" ] && command -v gamemoderun >/dev/null 2>&1; th
 fi
 
 # el watchdog añade su informe aquí; quitar el de la partida anterior para no copiarlo de nuevo
-W="$PWD/$BUILD/work"
+W="$BUILD/work"
 rm -f "$W/ssbu_native_freeze.txt" "$W/ssbu_native_freeze_gdb.txt"
 
 echo "log de la partida: $LOG"

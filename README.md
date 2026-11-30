@@ -1,3 +1,9 @@
+> [!NOTE]
+> **Fork Fedora/Linux + dump 13.0.2.** Guía en español para compilar y jugar en Linux: **[fedora/README.md](fedora/README.md)**.
+> **Este repositorio no incluye el juego**: cada persona debe aportar su propia copia legal de Super Smash Bros. Ultimate
+> (volcada de su consola) y sus propias claves. / *Fedora/Linux fork with 13.0.2 dump support. The game is NOT included:
+> bring your own legally dumped copy and keys. Linux guide (Spanish): [fedora/README.md](fedora/README.md).*
+
 > [!IMPORTANT]
 > **This project has moved.** WindowSmash and ssbu-recomp are now one project, **[OpenSmash-Ultimate](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate)**: new versions, issues and pull requests go there. Join the merged Discord: **[discord.gg/pkgyYGf3YB](https://discord.gg/pkgyYGf3YB)**. This repository is kept for its history.
 

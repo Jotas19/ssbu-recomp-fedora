@@ -1,10 +1,100 @@
-# Archivos del entorno Fedora
+# SSBU-Recomp en Fedora / Linux — guía rápida
 
-Copias de los archivos que viven en la carpeta raíz `SSBU-Recomp/` (junto a `recomp-os/`, `dump/`, `juego/`, `userdata/`):
+Este repositorio es un fork de [OpenSmash-Ultimate/ssbu-recomp](https://github.com/OpenSmash-Ultimate/ssbu-recomp)
+(el proyecto sigue en [OpenSmash-Ultimate](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate)). Super Smash Bros.
+Ultimate se recompila a un programa nativo de PC: no es un emulador. Este fork añade:
 
-- `jugar-fedora.sh`: lanzador (precarga de caché de shaders, gamemode, logs). Va en `SSBU-Recomp/`.
-- `a-windows.bat`: build en Windows desde la raíz. Va en `SSBU-Recomp/`.
-- `ssbu-recomp.desktop`: entrada de menú GNOME. Va en `~/.local/share/applications/`.
-- `LEEME.txt`, `PORT-FEDORA-PLAN.md`: documentación del port.
+- **Soporte del dump 13.0.2**, además de las versiones 13.0.4 y 13.0.5 de upstream (`scripts/setup.py`, `runtime/hostrt.c`,
+  `tools/port/verify_13_0_2.py`).
+- **Un arreglo de compilación en Fedora 43 / clang 21**: más pila para clang en los archivos gigantes (`tools/lifter/build_opt.py`).
+- **Un lanzador `jugar-fedora.sh`**. Precarga en paralelo la caché de shaders, así que la pantalla "LOADING SHADERS" dura
+  menos (en frío: unos 18 s de lectura bajan a unos 4 s). También usa gamemode, guarda logs con rotación y deja informes
+  de freeze.
+- **Un acceso en el menú del escritorio** (`install-desktop.sh`).
+- **Investigación de co-op online en Classic** (`plan/COOP_CLASSIC_ONLINE.md`). Es experimental y no cambia nada si no se activa.
 
-Nada derivado del juego (dump, keys, firmware, builds, saves) está en este repositorio.
+> [!IMPORTANT]
+> **Aquí NO está el juego.** Este repositorio solo contiene herramientas y código: ni código, ni gráficos, ni sonido, ni
+> claves de Nintendo. **Cada persona debe aportar SU PROPIA copia legal de Super Smash Bros. Ultimate**, volcada de una
+> consola y un cartucho o compra digital que sean suyos, junto con las claves (`prod.keys`) de **su** consola. Todo
+> lo que se genera (build, caché, saves) sale de tu copia, se queda en tu PC y **no se debe compartir**. No pidas ni
+> compartas ROMs, keys ni builds en los issues.
+
+## 1. Qué necesitas
+
+| | |
+|---|---|
+| Sistema | Fedora 43 (probado). Otras distros: `scripts/linux/install_deps.sh` soporta apt y pacman |
+| CPU / RAM | x86-64 con 8 hilos o más recomendado; **16 GB de RAM** o más para compilar |
+| GPU | Vulkan 1.3 con `VK_EXT_graphics_pipeline_library` (AMD con Mesa RADV, NVIDIA o Intel recientes) |
+| Disco | ~20 GB para el dump + ~12 GB para el build + ~4 GB de caché de shaders |
+| Tu juego | Juego base (`.xci` o `.nsp`) + **update 13.0.2, 13.0.4 o 13.0.5** (`.nsp`), volcados de tu consola |
+| Tus claves | `prod.keys` de tu consola, en `~/.switch/prod.keys` |
+| Opcional | Volcado del firmware de tu consola, para usar las fuentes oficiales (sin él se usan fuentes libres) |
+
+Para volcar tu cartucho o tu juego digital, el update, las claves y el firmware de tu propia Switch se usan herramientas
+de homebrew como nxdumptool y Lockpick_RCM. No se explican aquí: busca sus guías oficiales.
+
+## 2. Descargar y preparar dependencias
+
+```bash
+git clone https://github.com/Jotas19/ssbu-recomp-fedora.git SSBU-Recomp/recomp-os
+cd SSBU-Recomp/recomp-os
+scripts/linux/install_deps.sh        # paquetes del sistema (dnf, pide sudo) + deps/venv, Vulkan-Headers
+sudo dnf install gamemode            # opcional: el lanzador lo usa si está
+```
+
+## 3. Crear la carpeta del dump (desde TUS archivos)
+
+```bash
+mkdir -p ~/.switch && cp /ruta/a/tu/prod.keys ~/.switch/prod.keys
+deps/venv/bin/python tools/extract/dump_folder.py \
+    "/ruta/a/tu/Super Smash Bros. Ultimate.xci" \
+    "/ruta/a/tu/update v13.0.2.nsp" \
+    ../dump  [--firmware /ruta/a/tu/firmware]
+```
+
+Esto crea `../dump/exefs/` y `../dump/romfs/` (el `data.arc` con el update aplicado, unos 17 GB).
+
+## 4. Compilar (una vez, ~1.5 h, se puede reanudar)
+
+```bash
+deps/venv/bin/python scripts/setup.py --target linux --dump ../dump
+```
+
+Si el escritorio se congela o algo muere por falta de memoria, vuelve a lanzarlo con menos trabajos (`--jobs 6`): lo ya
+compilado se conserva. `--status` muestra el progreso. Si solo tocaste el runtime, `--from link` tarda segundos.
+
+## 5. Jugar
+
+```bash
+fedora/jugar-fedora.sh               # o cópialo junto a recomp-os/ y ejecútalo desde ahí
+fedora/install-desktop.sh            # opcional: acceso "Super Smash Bros. Ultimate (recomp)" en el menú
+```
+
+- **La primera vez** el juego prepara todos los shaders para tu GPU detrás de una pantalla de progreso. Tarda varios
+  minutos y solo pasa una vez; también se repite tras actualizar el driver. Después, cada arranque los carga en unos segundos
+  y las peleas van sin tirones.
+- Saves: `~/.local/share/ssbu-recomp/userdata`, o `./userdata` junto al lanzador si existe.
+- Ajustes: **F1** dentro del juego, o `build-linux/config/graphics.ini` y `controllers.ini`. F11 = pantalla completa.
+- Mandos: cualquiera que reconozca SDL3 (Xbox, DualSense, Pro Controller, 8BitDo, GameCube...). El teclado es un jugador más.
+- Variables útiles: `SSBU_SKIP_MOVIES=1` (sin intro), `SSBU_VOLUME=60`, `SSBU_HITCH=20` (registra los tirones),
+  `SSBU_VK_PREP=2` (rehace la preparación de shaders). Las demás están en la cabecera de `jugar-fedora.sh`.
+
+## 6. Problemas
+
+- Logs: `~/.local/state/ssbu-recomp/` (las 10 últimas partidas) y `~/.local/share/ssbu-recomp/last_run.log`.
+- Para reportar un problema, `scripts/linux/collect_logs_linux.sh` crea un zip **sin** archivos del juego.
+- El juego se cierra al momento con código 7: faltan fuentes (ver "Fonts" en `BUILDING_LINUX.md`).
+- Ventana negra: busca líneas `nvn_vk:` en el log; `vulkaninfo --summary` tiene que mostrar tu GPU.
+- Online: todavía no funciona en el build de Linux.
+
+## Windows
+
+El mismo código compila en Windows: `Install SSBU.bat` (instalador de un clic de upstream, ver `BUILDING.md`) o
+`fedora/a-windows.bat` copiado junto a `recomp-os\` y `dump\`.
+
+## Licencia y aviso legal
+
+El código es GPLv3 (ver `LICENSE`), igual que upstream. Proyecto de fans sin relación con Nintendo ni con Bandai Namco.
+Super Smash Bros. es una marca de Nintendo. Este repositorio no distribuye ningún archivo del juego ni de la consola.
