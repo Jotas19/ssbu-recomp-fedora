@@ -49,7 +49,7 @@ def offline(skipfile):
                SSBU_FIGHTER_REPORT=os.path.join(ROOT, 'tools_out', 'offline_report.txt'), SSBU_PAIR_WARM='0', SSBU_SHADER_CACHE='0',
                SSBU_FIGHTER_OFFLINE_TRACE='1', SSBU_FIGHTER_OFFLINE_SKIP=skipfile)
     try:
-        r = subprocess.run([os.path.join(STUDY, os.environ.get('S10_EXE', 'ssbu_s4.exe')), os.path.join('..', 'binaries', '13.0.4', 'main.elf'), '900'],
+        r = subprocess.run([os.path.join(STUDY, os.environ.get('S10_EXE', 'ssbu_s4.exe')), os.path.join('..', 'binaries', 'game', 'main.elf'), '900'],
                            cwd=STUDY, env=env, capture_output=True, text=True, errors='replace', timeout=1500)
         return r.stdout + r.stderr
     except subprocess.TimeoutExpired as e:

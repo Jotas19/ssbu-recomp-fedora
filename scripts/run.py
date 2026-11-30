@@ -19,6 +19,8 @@ import sys
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LINUX = sys.platform.startswith('linux')
+NATIVE = 'ssbu_native' if LINUX else 'ssbu_native.exe'
 
 
 def main():
@@ -27,7 +29,7 @@ def main():
     ap.add_argument('--build', default=os.path.join(REPO, 'build'))
     ap.add_argument('--seconds', type=int, default=0, help='stop after this many seconds (0 = play until you quit)')
     ap.add_argument('--seq', help='input sequence file (tests/seq_*.txt): lines starting with # are comments')
-    ap.add_argument('--exe', default='ssbu_native.exe', help='exe name inside build/work; a copy of ssbu_native.exe is made if missing')
+    ap.add_argument('--exe', default=NATIVE, help='exe name inside build/work; a copy of %s is made if missing (Linux: a trailing .exe is dropped)' % NATIVE)
     ap.add_argument('--seed', help='SSBU_FIXED_SEED value (deterministic random numbers)')
     ap.add_argument('--log', help='write the game output to this file instead of the console')
     ap.add_argument('--env', action='append', default=[], help='NAME=VALUE, may be repeated')
@@ -36,9 +38,10 @@ def main():
     with open(state_file) as f:
         state = json.load(f)
     work = os.path.join(a.build, 'work')
-    exe = os.path.join(work, a.exe)
+    name = a.exe[:-4] if LINUX and a.exe.lower().endswith('.exe') else a.exe
+    exe = os.path.join(work, name)
     if not os.path.exists(exe):
-        shutil.copy2(os.path.join(work, 'ssbu_native.exe'), exe)
+        shutil.copy2(os.path.join(work, NATIVE), exe)
     env = {k: v for k, v in os.environ.items() if not k.startswith(('RECOMP_', 'SSBU_'))}
     env['SSBU_ROMFS'] = state['dump']['romfs']
     env['SSBU_USERDATA'] = os.path.abspath(a.userdata)
@@ -56,7 +59,7 @@ def main():
         env[k] = v
     os.makedirs(a.userdata, exist_ok=True)
     os.makedirs(os.path.join(a.build, 'cache'), exist_ok=True)      # the runtime creates ..\cache\vk below it but not the folder itself (found 2026-10-13: with SSBU_VK_PREP=0 on a clean build nothing was saved)
-    cmd = [exe, os.path.join(a.build, 'binaries', '13.0.4', 'main.elf'), str(a.seconds)]
+    cmd = [exe, os.path.join(a.build, 'binaries', 'game', 'main.elf'), str(a.seconds)]
     t0 = time.time()
     out = open(a.log, 'wb') if a.log else None
     p = subprocess.run(cmd, cwd=work, env=env, stdout=out, stderr=subprocess.STDOUT if out else None)

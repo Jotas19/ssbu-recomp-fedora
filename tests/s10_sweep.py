@@ -149,7 +149,7 @@ def one_run(tag, n, variant, bindir, entries, env_extra):
     verdict = 'TIMEOUT'
     last_frame, last_change = -1, time.time()
     with open(log, 'w') as out:
-        p = subprocess.Popen([os.path.join(STUDY, os.environ.get('S10_EXE', 'ssbu_s4.exe')), os.path.join(STUDY, '..', 'binaries', '13.0.4', 'main.elf'), '1500'],
+        p = subprocess.Popen([os.path.join(STUDY, os.environ.get('S10_EXE', 'ssbu_s4.exe')), os.path.join(STUDY, '..', 'binaries', 'game', 'main.elf'), '1500'],
                              cwd=STUDY, env=env, stdout=out, stderr=subprocess.STDOUT)
         while time.time() - t0 < 1400:
             time.sleep(2)

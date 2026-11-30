@@ -98,6 +98,9 @@ typedef struct {
     int sub_format;
     HFONT hfont;
     int gdi;                                      /* 0 not tried, 1 usable, -1 unusable */
+#ifdef __linux__
+    void *ft;                                     /* Linux: the FreeType face of this file (instead of GDI) */
+#endif
 } FontData;
 
 typedef struct { FontData *fd; char name[50]; } Font;
@@ -116,8 +119,15 @@ static Engine g_engines[MAX_ENGINES];
 static FontData g_fontdata[MAX_FONTDATA];
 static int g_fontdata_count;
 static CRITICAL_SECTION g_lock;                   /* GDI, the font list and the engine table */
+#ifdef __linux__
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_OUTLINE_H
+static FT_Library g_ft;
+#else
 static HDC g_dc;
 static const MAT2 identity = {{0, 1}, {0, 0}, {0, 0}, {0, 1}};
+#endif
 
 static uint32_t be16(const uint8_t *p) { return (uint32_t)p[0] << 8 | p[1]; }
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
@@ -305,6 +315,80 @@ static void path_close(Path *path) {
     if (path->contours == path->ccap) { path->ccap = path->ccap ? path->ccap * 2 : 16; path->end = realloc(path->end, (size_t)path->ccap * sizeof(int)); }
     path->end[path->contours++] = path->n;
 }
+#ifdef __linux__
+/* Linux: the outlines come from FreeType, unscaled (font units, y up: what GDI gave at an em of unitsPerEm pixels,
+ * unhinted), flattened the same way as the GDI path below. */
+static int gdi_prepare(FontData *f) {             /* callers hold g_lock */
+    if (f->gdi) return f->gdi > 0;
+    f->gdi = -1;
+    if (!g_ft && FT_Init_FreeType(&g_ft)) { printf("nn::fontll: FreeType could not start: glyphs will be blank\n"); return 0; }
+    FT_Face face = NULL;
+    if (FT_New_Memory_Face(g_ft, f->data, (FT_Long)f->size, (FT_Long)f->face_index, &face)) { printf("nn::fontll: font \"%s\" REJECTED BY FreeType: its glyphs will be blank\n", f->name); return 0; }
+    f->ft = face;
+    f->gdi = 1;
+    return 1;
+}
+typedef struct { Path *path; double a, b, c, d, pixels, x0, y0; int open; } FtWalk;
+#define FTX(w, px, py) ((px) * (w)->a + (py) * (w)->b)
+#define FTY(w, px, py) ((px) * (w)->c + (py) * (w)->d)
+static int ft_move(const FT_Vector *to, void *u) {
+    FtWalk *w = u;
+    if (w->open) path_close(w->path);
+    w->x0 = (double)to->x; w->y0 = (double)to->y; w->open = 1;
+    path_point(w->path, FTX(w, w->x0, w->y0), FTY(w, w->x0, w->y0));
+    return 0;
+}
+static int ft_line(const FT_Vector *to, void *u) {
+    FtWalk *w = u;
+    w->x0 = (double)to->x; w->y0 = (double)to->y;
+    path_point(w->path, FTX(w, w->x0, w->y0), FTY(w, w->x0, w->y0));
+    return 0;
+}
+static int ft_conic(const FT_Vector *ctl, const FT_Vector *to, void *u) {
+    FtWalk *w = u;
+    double x1 = (double)ctl->x, y1 = (double)ctl->y, x2 = (double)to->x, y2 = (double)to->y;
+    double len = (fabs(x1 - w->x0) + fabs(y1 - w->y0) + fabs(x2 - x1) + fabs(y2 - y1)) * w->pixels;
+    int steps = 2 + (int)(len / 3.0);
+    if (steps > 32) steps = 32;
+    for (int k = 1; k <= steps; k++) {
+        double t = (double)k / steps, v = 1 - t, px = v * v * w->x0 + 2 * v * t * x1 + t * t * x2, py = v * v * w->y0 + 2 * v * t * y1 + t * t * y2;
+        path_point(w->path, FTX(w, px, py), FTY(w, px, py));
+    }
+    w->x0 = x2; w->y0 = y2;
+    return 0;
+}
+static int ft_cubic(const FT_Vector *c1, const FT_Vector *c2, const FT_Vector *to, void *u) {
+    FtWalk *w = u;
+    double x1 = (double)c1->x, y1 = (double)c1->y, x2 = (double)c2->x, y2 = (double)c2->y, x3 = (double)to->x, y3 = (double)to->y;
+    double len = (fabs(x1 - w->x0) + fabs(y1 - w->y0) + fabs(x2 - x1) + fabs(y2 - y1) + fabs(x3 - x2) + fabs(y3 - y2)) * w->pixels;
+    int steps = 2 + (int)(len / 3.0);
+    if (steps > 32) steps = 32;
+    for (int k = 1; k <= steps; k++) {
+        double t = (double)k / steps, v = 1 - t;
+        double px = v * v * v * w->x0 + 3 * v * v * t * x1 + 3 * v * t * t * x2 + t * t * t * x3;
+        double py = v * v * v * w->y0 + 3 * v * v * t * y1 + 3 * v * t * t * y2 + t * t * t * y3;
+        path_point(w->path, FTX(w, px, py), FTY(w, px, py));
+    }
+    w->x0 = x3; w->y0 = y3;
+    return 0;
+}
+static void glyph_path(FontData *f, uint32_t glyph, const int32_t *m, Path *path) {
+    EnterCriticalSection(&g_lock);
+    if (gdi_prepare(f)) {
+        FT_Face face = f->ft;
+        if (!FT_Load_Glyph(face, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) && face->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
+            static const FT_Outline_Funcs fns = {ft_move, ft_line, ft_conic, ft_cubic, 0, 0};
+            FtWalk w = {path, m[0] / 65536.0 / f->upem, m[1] / 65536.0 / f->upem, m[2] / 65536.0 / f->upem, m[3] / 65536.0 / f->upem, 0, 0, 0, 0};
+            w.pixels = fabs(w.a) > fabs(w.d) ? fabs(w.a) : fabs(w.d);
+            FT_Outline_Decompose(&face->glyph->outline, &fns, &w);
+            if (w.open) path_close(path);
+        }
+    }
+    LeaveCriticalSection(&g_lock);
+}
+#undef FTX
+#undef FTY
+#else
 static double fx(FIXED v) { return v.value + v.fract / 65536.0; }
 
 /* Makes GDI able to draw from this font file; verifies that the face GDI selects really is this file. */
@@ -396,6 +480,7 @@ static void glyph_path(FontData *f, uint32_t glyph, const int32_t *m, Path *path
     }
     LeaveCriticalSection(&g_lock);
 }
+#endif
 
 /* ---------------------------------------------------------------- scan conversion (exact area coverage) */
 static void cover_line(float *acc, int w, int h, double x0, double y0, double x1, double y1) {
@@ -1062,7 +1147,9 @@ static const ImportDef fontll_imports[] = {
 
 void register_fontll_imports(void) {
     InitializeCriticalSection(&g_lock);
+#ifndef __linux__
     g_dc = CreateCompatibleDC(NULL);
+#endif
     register_imports(fontll_imports, (int)(sizeof fontll_imports / sizeof fontll_imports[0]));
 }
 

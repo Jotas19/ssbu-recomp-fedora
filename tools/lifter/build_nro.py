@@ -19,7 +19,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RO = os.path.join(HERE, 'ro_study')
-CLANG = os.environ.get('RECOMP_CLANG', r'C:\llvm-8.0.0\bin\clang.exe')
+LINUX = sys.platform.startswith('linux')
+CLANG = os.environ.get('RECOMP_CLANG', 'clang' if LINUX else r'C:\llvm-8.0.0\bin\clang.exe')
+PIC = ['-fPIC', '-fno-semantic-interposition'] if LINUX else []
+SO_LINK = ['-fuse-ld=lld', '-Wl,-Bsymbolic', '-Wl,--no-undefined', '-lm'] if LINUX else []
 GEN_HEADERS = ['runtime.h', 'neon.h', 'fpexact.h']
 LIFTER = os.path.join(RO, 'recomp_nro.py')
 
@@ -82,7 +85,7 @@ def build_module(e, jobs, relift, opt):
     t0 = time.time()
     newest_header = max(os.path.getmtime(os.path.join(HERE, h)) for h in GEN_HEADERS)
     sources = sorted(n for n in os.listdir(gen) if n.endswith('.c'))
-    flags = ['-c', opt, '-w', '-fno-strict-aliasing', '-I', HERE, '-I', gen]
+    flags = ['-c', opt, '-w', '-fno-strict-aliasing'] + PIC + ['-I', HERE, '-I', gen]
     todo = []
     for n in sources:
         src, o = os.path.join(gen, n), os.path.join(obj, n[:-2] + '.obj')
@@ -114,7 +117,7 @@ def build_module(e, jobs, relift, opt):
         rsp = os.path.join(obj, 'link.rsp')
         with open(rsp, 'w') as f:
             f.write('\n'.join('"%s"' % o.replace('\\', '/') for o in objs))
-        r = subprocess.run([CLANG, '-shared', '@' + rsp, '-o', dll], capture_output=True, text=True)
+        r = subprocess.run([CLANG, '-shared', '@' + rsp, '-o', dll] + SO_LINK, capture_output=True, text=True)
         if r.returncode:
             print((r.stdout + r.stderr)[-4000:])
             print('could not link %s (is a game exe still running and holding it open?)' % dll)

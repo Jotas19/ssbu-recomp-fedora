@@ -1,3 +1,6 @@
+#ifdef __linux__
+#include <dlfcn.h>
+#endif
 /* nvn_vk_wd.c (session 12; included at the end of nvn_vk_draw.c: not a build unit of its own).
  *
  * THE FREEZE WATCHDOG. On by default in the Vulkan renderer (SSBU_VK_WATCHDOG=0 off, =<seconds> another limit; default 5).
@@ -55,6 +58,12 @@ static void wd_map_load(void) {                    /* the linker's map of this e
     if (g_wd_nsym) qsort(g_wd_sym, (size_t)g_wd_nsym, sizeof *g_wd_sym, wd_sym_cmp);
 }
 static void wd_export(HMODULE m, uint32_t rva, char *out, size_t n) {      /* the nearest exported name at or below rva */
+#ifdef __linux__
+    Dl_info di;
+    out[0] = 0;
+    if (dladdr((const void *)((uintptr_t)m + rva), &di) && di.dli_sname) snprintf(out, n, "%.60s+0x%x", di.dli_sname, (unsigned)((uintptr_t)m + rva - (uintptr_t)di.dli_saddr));
+    return;
+#else
     const uint8_t *b = (const uint8_t *)m;
     const IMAGE_DOS_HEADER *dh = (const IMAGE_DOS_HEADER *)b;
     out[0] = 0;
@@ -74,8 +83,23 @@ static void wd_export(HMODULE m, uint32_t rva, char *out, size_t n) {      /* th
         best = f; bn = (const char *)(b + nm[i]);
     }
     if (bn) snprintf(out, n, "%.60s+0x%x", bn, (unsigned)(rva - best));
+#endif
 }
 static void wd_addr(uint64_t pc, char *out, size_t n) {
+#ifdef __linux__
+    /* The Linux HMODULE is a dlopen handle, not the load address, so the module and the offset come from dladdr. The
+     * offset is the one `nm` / `addr2line -e <exe> <offset>` want (the exe is not stripped: static functions by offset). */
+    Dl_info di;
+    const char *bn;
+    unsigned rva;
+    if (!dladdr((void *)(uintptr_t)pc, &di) || !di.dli_fbase) { snprintf(out, n, "%llx (in no module)", (unsigned long long)pc); return; }
+    bn = di.dli_fname ? strrchr(di.dli_fname, '/') : NULL;
+    bn = bn ? bn + 1 : di.dli_fname ? di.dli_fname : "?";
+    rva = (unsigned)(pc - (uint64_t)(uintptr_t)di.dli_fbase);
+    if (di.dli_sname && di.dli_saddr) snprintf(out, n, "%s+0x%x [%s+0x%x]", bn, rva, di.dli_sname, (unsigned)(pc - (uint64_t)(uintptr_t)di.dli_saddr));
+    else snprintf(out, n, "%s+0x%x", bn, rva);
+    return;
+#else
     HMODULE m = NULL, exe = GetModuleHandleA(NULL), game = NULL;
     char mod[MAX_PATH] = "", sym[96] = "";
     if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)(uintptr_t)pc, &m) || !m) { snprintf(out, n, "%llx (in no module)", (unsigned long long)pc); return; }
@@ -95,10 +119,15 @@ static void wd_addr(uint64_t pc, char *out, size_t n) {
         if (best && pc - best < 0x400000) snprintf(sym, sizeof sym, "guest f_%llx (host +0x%x)", (unsigned long long)guest, (unsigned)(pc - best));
     } else wd_export(m, rva, sym, sizeof sym);
     snprintf(out, n, "%s+0x%x%s%s%s", bn, (unsigned)rva, sym[0] ? " [" : "", sym, sym[0] ? "]" : "");
+#endif
 }
 /* The return addresses of another thread (suspended by the caller). Unwind data that cannot be read ends the walk. */
 static int wd_walk(CONTEXT *ctx, uint64_t *pcs, int max) {
     int n = 0;
+#ifdef __linux__
+    while (n < max && ctx->Rip) { pcs[n++] = ctx->Rip; RtlVirtualUnwind(0, 0, ctx->Rip, NULL, ctx, NULL, NULL, NULL); }      /* the frames the context carries */
+    return n;
+#else
     __try {
         while (n < max && ctx->Rip) {
             DWORD64 base = 0, ef = 0;
@@ -110,6 +139,7 @@ static int wd_walk(CONTEXT *ctx, uint64_t *pcs, int max) {
         }
     } __except (1) { }
     return n;
+#endif
 }
 static const char *wd_tname(DWORD tid, char *buf, size_t n) {
     const char *g = tid == g_render_tid ? "render (host)" : tid == g_wd_main_tid ? "the process's first thread (boot.c main: waits for the game)" : guest_thread_name_of(tid);
@@ -124,6 +154,152 @@ static void wd_owner(const char *name, CRITICAL_SECTION *cs) {
     if (o) wdp("  lock %s: OWNED by thread %lu (%s), recursion %ld, lock count %ld\n", name, (unsigned long)o, wd_tname(o, tb, sizeof tb), (long)cs->RecursionCount, (long)cs->LockCount);
     else wdp("  lock %s: free\n", name);
 }
+#ifdef __linux__
+/* The Win32 thread snapshot (toolhelp) is not implemented in the Linux layer, so on Linux the report reads
+ * /proc/self/task: every thread with its kernel state and the call it is blocked in (wchan), its CPU time in the last
+ * 300 ms, and - from win_compat.c's wait records - the wait of ours it is inside with its call site. */
+#include <dirent.h>
+typedef struct { DWORD tid; unsigned long long cpu; unsigned long long start; char state, name[20], wchan[48]; uint64_t common; int wms; char waitdesc[192]; void *wpc; } WdLin;static int wd_lin_cmp(const void *a, const void *b) {
+    const WdLin *x = a, *y = b;
+    return x->common < y->common ? -1 : x->common > y->common;
+}
+static void wd_lin_read(WdLin *t) {                        /* one /proc/self/task/<tid> reading */
+    char p[64], b[640];
+    FILE *f;
+    snprintf(p, sizeof p, "/proc/self/task/%lu/comm", (unsigned long)t->tid);
+    t->name[0] = 0;
+    if ((f = fopen(p, "rb"))) { if (fgets(b, sizeof b, f)) { b[strcspn(b, "\r\n")] = 0; snprintf(t->name, sizeof t->name, "%s", b); } fclose(f); }
+    snprintf(p, sizeof p, "/proc/self/task/%lu/wchan", (unsigned long)t->tid);
+    t->wchan[0] = 0;
+    if ((f = fopen(p, "rb"))) { if (fgets(b, sizeof b, f)) { b[strcspn(b, "\r\n")] = 0; snprintf(t->wchan, sizeof t->wchan, "%s", b); } fclose(f); }
+    t->state = '?'; t->cpu = 0; t->common = 0; t->wms = 0; t->waitdesc[0] = 0; t->wpc = NULL;
+    snprintf(p, sizeof p, "/proc/self/task/%lu/stat", (unsigned long)t->tid);
+    if ((f = fopen(p, "rb"))) {
+        size_t n = fread(b, 1, sizeof b - 1, f);
+        fclose(f);
+        b[n] = 0;
+        char *e = strrchr(b, ')');                          /* the command name may contain spaces and parentheses */
+        if (e) {
+            char *s = e + 1;
+            long long v[40];
+            int k = 0;
+            char *tok = strtok(s, " ");
+            while (tok && k < 40) { v[k++] = atoll(tok); if (k == 1) t->state = tok[0]; tok = strtok(NULL, " "); }
+            if (k > 13) t->cpu = (unsigned long long)(v[11] + v[12]);      /* utime + stime, in clock ticks */
+            if (k > 20) t->start = (unsigned long long)v[19];              /* starttime */
+        }
+    }
+    snprintf(p, sizeof p, "/proc/self/task/%lu/wchan", (unsigned long)t->tid);
+    (void)p;
+}
+static void wd_linux_threads(void) {
+    static WdLin a[512], b2[512];
+    int n = 0, m = 0;
+    DIR *d = opendir("/proc/self/task");
+    struct dirent *de;
+    if (!d) { wdp("  linux threads: /proc/self/task could not be read\n"); return; }
+    while ((de = readdir(d)) && n < 512) {
+        if (de->d_name[0] == '.') continue;
+        if ((DWORD)atoi(de->d_name) == GetCurrentThreadId()) continue;      /* the watchdog's own thread: not listed */
+        a[n].tid = (DWORD)atoi(de->d_name);
+        wd_lin_read(&a[n]);
+        n++;
+    }
+    closedir(d);
+    for (int i = 0; i < n; i++) {                           /* the process's first thread is the guest's main thread */
+        if (!a[i].start) continue;
+        int at = -1;
+        unsigned long long best = ~0ull;
+        for (int k = 0; k < n; k++) if (a[k].start && a[k].start < best) { best = a[k].start; at = k; }
+        if (at >= 0) g_wd_main_tid = a[at].tid;
+        break;
+    }
+    HostWaitInfo hw[64];
+    int nhw = host_wait_snapshot(hw, 64);
+    Sleep(300);
+    d = opendir("/proc/self/task");
+    while (d && (de = readdir(d)) && m < 512) {
+        if (de->d_name[0] == '.') continue;
+        if ((DWORD)atoi(de->d_name) == GetCurrentThreadId()) continue;
+        b2[m].tid = (DWORD)atoi(de->d_name);
+        wd_lin_read(&b2[m]);
+        if (b2[m].start) {
+            unsigned long long s0 = 0;
+            for (int i = 0; i < n; i++) if (a[i].tid == b2[m].tid) { s0 = a[i].start; break; }
+            b2[m].common = s0 ? s0 : b2[m].start;
+        }
+        m++;
+    }
+    if (d) closedir(d);
+    for (int i = 0; i < nhw; i++) {                          /* the wait of ours each thread is inside */
+        const char *fn = hw[i].what == HOST_WAIT_SLEEP ? "Sleep" : hw[i].what == HOST_WAIT_OBJECT ? "WaitForSingleObject" :
+                         hw[i].what == HOST_WAIT_MULTIPLE ? "WaitForMultipleObjects" : hw[i].what == HOST_WAIT_CS ? "EnterCriticalSection" :
+                         hw[i].what == HOST_WAIT_SRW ? "AcquireSRWLock" : hw[i].what == HOST_WAIT_CV ? "SleepConditionVariable" : "?";
+        char tmo[32];
+        if (hw[i].ms == (int)INFINITE) snprintf(tmo, sizeof tmo, "INFINITE");
+        else snprintf(tmo, sizeof tmo, "%u ms", (unsigned)hw[i].ms);
+        for (int k = 0; k < m; k++) if (b2[k].tid == hw[i].tid) {
+            const char *extra = "";
+            char st[64] = "";
+            if (hw[i].kind == HOST_KIND_EVENT) { snprintf(st, sizeof st, ", %s", hw[i].signaled ? "signalled" : "NOT signalled"); extra = st; }
+            else if (hw[i].kind == HOST_KIND_THREAD) { snprintf(st, sizeof st, ", %s", hw[i].finished ? "finished" : "NOT finished"); extra = st; }
+            else if (hw[i].kind == HOST_KIND_MUTEX) { snprintf(st, sizeof st, ", %s", hw[i].owner ? "owned by another thread" : "free (about to be taken)"); extra = st; }
+            if (hw[i].kind) snprintf(b2[k].waitdesc, sizeof b2[k].waitdesc, "%s(%s %p, time-out %s%s)", fn, host_wait_kind_name(hw[i].kind), hw[i].obj, tmo, extra);
+            else snprintf(b2[k].waitdesc, sizeof b2[k].waitdesc, "%s(%p, time-out %s)", fn, hw[i].obj, tmo);
+            b2[k].wms = (int)(hw[i].waited_ns / 1000000ull);
+            b2[k].wpc = hw[i].pc;
+            break;
+        }
+    }
+    wdp("  threads: %d (from /proc/self/task; the watchdog's own not listed); \"cpu\" = CPU time used in 300 ms: 0.0 means blocked or idle\n", m);
+    for (int k = 0; k < m; k++) {
+        unsigned long long c0 = 0;
+        char nb[64];
+        const char *tn;
+        for (int i = 0; i < n; i++) if (a[i].tid == b2[k].tid) { c0 = a[i].cpu; break; }
+        double ms = b2[k].cpu >= c0 ? (double)(b2[k].cpu - c0) * 1000.0 / (double)sysconf(_SC_CLK_TCK) : 0.0;
+        tn = wd_tname(b2[k].tid, nb, sizeof nb);          /* the guest's name for it, when the runtime knows one */
+        if (b2[k].tid == g_wd_main_tid) tn = "the process's first thread (guest main)";
+        else if (!strcmp(tn, "host thread") && b2[k].name[0]) tn = b2[k].name;
+        wdp("  thread %lu  %s  state %c  cpu %.1f ms of 300  wchan %s\n",
+            (unsigned long)b2[k].tid, tn, b2[k].state ? b2[k].state : '?', ms, b2[k].wchan[0] ? b2[k].wchan : "(running)");
+        if (b2[k].waitdesc[0]) {
+            char ab[400] = "";
+            if (b2[k].wpc) wd_addr((uint64_t)(uintptr_t)b2[k].wpc, ab, sizeof ab);
+            wdp("      in %s for %d ms, called from %s\n", b2[k].waitdesc, b2[k].wms, ab[0] ? ab : "?");
+        }
+    }
+}
+#endif
+#ifdef __linux__
+/* The stacks of every thread (Linux only, and only when it is worth it: SSBU_VK_WD_GDB=0 turns it off): gdb attaches
+ * to this process, prints the backtrace of every thread and detaches. It needs the ptrace permission (yama
+ * ptrace_scope = 0 on this PC); with the scope at 1 it prints nothing and the report goes on. The file is
+ * "<exe>_freeze_gdb.txt" next to the exe, and its content is copied into the report. */
+static int wd_gdb_done;
+static void wd_gdb_dump(DWORD pid) {
+    char path[MAX_PATH + 24] = "", cmd[700], b[1200];
+    int n = GetModuleFileNameA(NULL, path, MAX_PATH);
+    if (n > 4) { strcpy(path + n - 4, "_freeze_gdb.txt"); } else snprintf(path, sizeof path, "ssbu_gdb_%lu.txt", (unsigned long)pid);
+    snprintf(cmd, sizeof cmd, "gdb -p %lu -batch -ex 'set pagination off' -ex 'thread apply all bt' -ex 'info threads' > '%s' 2>&1", (unsigned long)pid, path);
+    wdp("  (the stacks of every thread: gdb is attaching to this process, it takes a few seconds)\n");
+    fflush(stdout);
+    int rc = system(cmd);
+    (void)rc;
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        size_t got = fread(b, 1, sizeof b - 1, f);
+        fclose(f);
+        b[got] = 0;
+        for (char *p = b; p && *p; ) {                      /* the file is printed in the report, line by line */
+            char *e = strchr(p, '\n');
+            if (e) *e = 0;
+            wdp("  | %s\n", p);
+            p = e ? e + 1 : NULL;
+        }
+    } else wdp("  (gdb wrote nothing to %s)\n", path);
+}
+#endif
 static void wd_dump(double stall_s, LONG64 tries_since) {
     static struct { DWORD tid; ULONGLONG cpu0, cpu1, born; int prio, nfr; uint64_t pc[28]; } th[400];
     char path[MAX_PATH + 16], tb[48], ab[400];
@@ -185,11 +361,24 @@ static void wd_dump(double stall_s, LONG64 tries_since) {
         CloseHandle(h);
     }
     { ULONGLONG first = ~0ull; for (int i = 0; i < nt; i++) if (th[i].born < first) { first = th[i].born; g_wd_main_tid = th[i].tid; } }      /* the process's first thread runs the guest's main thread (boot.c) */
-    wdp("  threads: %d (the watchdog's own not listed); \"cpu\" = CPU time used in 300 ms: 0.0 means blocked or idle\n", nt);
-    for (int i = 0; i < nt; i++) {
-        wdp("  thread %lu  %s  priority %d  cpu %.1f ms of 300\n", (unsigned long)th[i].tid, wd_tname(th[i].tid, tb, sizeof tb), th[i].prio, (double)(th[i].cpu1 - th[i].cpu0) / 10000.0);
-        for (int f = 0; f < th[i].nfr; f++) { wd_addr(th[i].pc[f], ab, sizeof ab); wdp("      %2d  %s\n", f, ab); }
+#ifdef __linux__
+    if (nt == 0) wd_linux_threads();                    /* no Win32 thread snapshot here: /proc/self/task and the wait records */
+    else
+#endif
+    {
+        wdp("  threads: %d (the watchdog's own not listed); \"cpu\" = CPU time used in 300 ms: 0.0 means blocked or idle\n", nt);
+        for (int i = 0; i < nt; i++) {
+            wdp("  thread %lu  %s  priority %d  cpu %.1f ms of 300\n", (unsigned long)th[i].tid, wd_tname(th[i].tid, tb, sizeof tb), th[i].prio, (double)(th[i].cpu1 - th[i].cpu0) / 10000.0);
+            for (int f = 0; f < th[i].nfr; f++) { wd_addr(th[i].pc[f], ab, sizeof ab); wdp("      %2d  %s\n", f, ab); }
+        }
     }
+#ifdef __linux__
+    {   /* the stacks: only the first report, and only if it is not turned off */
+        static int gdb_off = -1;
+        if (gdb_off < 0) { const char *e = getenv("SSBU_VK_WD_GDB"); gdb_off = e ? atoi(e) == 0 : 0; }
+        if (!gdb_off && !wd_gdb_done) { wd_gdb_done = 1; wd_gdb_dump(pid); }
+    }
+#endif
     wdp("nvn_vk_watchdog: ======== end of the report%s%s ========\n\n", g_wd_fp ? "; also appended to " : "", g_wd_fp ? path : "");
     fflush(stdout);
     if (g_wd_fp) { fclose(g_wd_fp); g_wd_fp = NULL; }
@@ -198,11 +387,15 @@ static DWORD WINAPI wd_main(void *arg) {
     double limit = *(double *)arg, next = limit, reported = 0;
     LONG64 seen = 0, try0 = 0;
     int dumps = 0;
+    /* TEST ONLY (SSBU_VK_WD_TEST_FRAME=<frame>): one report at that game frame with no stall, to see the format */
+    LONG64 test_frame = getenv("SSBU_VK_WD_TEST_FRAME") ? atoll(getenv("SSBU_VK_WD_TEST_FRAME")) : 0;
+    int test_done = 0;
     LARGE_INTEGER fq; QueryPerformanceFrequency(&fq);
     while (!g_wd_quit) {
         Sleep(500);
         LONG64 b = g_wd_beat;
         if (!b || !V.alive || g_wd_quit) continue;  /* armed by the first frame that reaches the window */
+        if (test_frame && !test_done && nvn_front_frame_next() >= test_frame) { test_done = 1; dumps++; wd_dump(0.0, 0); next = 1e30; continue; }
         if (b != seen) {
             if (reported > 0) { printf("nvn_vk_watchdog: frames reach the window again (the stall lasted between %.1f and %.1f s)\n", reported, reported + (double)(b - seen) / (double)fq.QuadPart); fflush(stdout); }
             seen = b; try0 = g_wd_try; next = limit; reported = 0;

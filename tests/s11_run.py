@@ -78,7 +78,7 @@ def main():
     t0 = time.time()
     verdict = 'TIMEOUT'
     with open(log, 'w') as out:
-        p = subprocess.Popen([os.path.join(STUDY, os.environ.get('S11_EXE', 'ssbu_s4.exe')), os.path.join(STUDY, '..', 'binaries', '13.0.4', 'main.elf'), str(secs + 60)],
+        p = subprocess.Popen([os.path.join(STUDY, os.environ.get('S11_EXE', 'ssbu_s4.exe')), os.path.join(STUDY, '..', 'binaries', 'game', 'main.elf'), str(secs + 60)],
                              cwd=STUDY, env=env, stdout=out, stderr=subprocess.STDOUT)
         while time.time() - t0 < secs:
             time.sleep(2)

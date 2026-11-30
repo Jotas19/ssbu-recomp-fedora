@@ -23,6 +23,7 @@
  * is compared as a PREFIX ("interrupted"): the source must make the same calls up to the one that never returned.
  */
 #include <setjmp.h>
+#include "game_addr.h"
 typedef struct { void (*call)(Ctx *, int); void (*log)(const char *); Ctx *(*ctx)(void); void (*call_addr)(Ctx *, uint64_t); } FsHost;
 typedef struct { uint32_t off; const char *name; void (*fn)(Ctx *); } FsOverride;
 typedef struct { const char *name; const char *spec; } FsSym;
@@ -726,14 +727,23 @@ static void __declspec(noinline) fs_compare(Ctx *c, FsFiber *ff, int partial) {
  * tested on the made-up agent (reported as such), during the SOURCE's run it is a difference. */
 static FsFiber *g_fs_guard_ff; static int g_fs_guard_phase;      /* 1 = the original runs, 2 = the source runs */
 static void fs_guard_resume(CONTEXT *x, jmp_buf jb, int value) {
+#ifdef __linux__
+    /* glibc's jmp_buf keeps its registers mangled: there is no Win32-style resume from a fault here; the guard (fs_guard)
+     * leaves faults to the crash report on Linux */
+    (void)x; (void)jb; (void)value;
+#else
     _JUMP_BUFFER *j = (_JUMP_BUFFER *)jb;
     x->Rbx = j->Rbx; x->Rsp = j->Rsp; x->Rbp = j->Rbp; x->Rsi = j->Rsi; x->Rdi = j->Rdi;
     x->R12 = j->R12; x->R13 = j->R13; x->R14 = j->R14; x->R15 = j->R15; x->Rip = j->Rip;
     memcpy(&x->Xmm6, &j->Xmm6, 160);
     x->Rax = (DWORD64)value;
+#endif
 }
 static LONG CALLBACK fs_guard(EXCEPTION_POINTERS *ep) {
     FsFiber *ff = g_fs_guard_ff;
+#ifdef __linux__
+    (void)ep; return EXCEPTION_CONTINUE_SEARCH;
+#endif
     if (!ff || !g_fs_guard_phase || ep->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
     int phase = g_fs_guard_phase;
     g_fs_guard_phase = 0;
@@ -1160,7 +1170,7 @@ static long long g_fh_poll_hist[4]; static unsigned long g_fh_poll_tid;
 static long long g_fh_drop_calls, g_fh_drop_frames, g_fh_frame_ends;
 static uint64_t fh_fnv(uint64_t h, const void *p, size_t n) { const uint8_t *b = p; while (n--) { h ^= *b++; h *= 0x100000001b3ull; } return h; }
 static uint64_t fh_rng_base(void) {
-    uint64_t p = rd64(0x71052c25b0ull);
+    uint64_t p = rd64(GA(0x71052c25b0ULL));
     if (p) p = rd64(p);
     if (p) p = rd64(p);
     return p;
@@ -1273,7 +1283,7 @@ static void fight_hash_start(void) {
     int id = hook_install_name("_ZN7lua2cpp16L2CFighterCommon31sys_line_system_control_fighterEv", fh_hook, NULL, &g_fh_orig);
     printf("[fight] SSBU_FIGHT_HASH %s, SSBU_DETERMINISTIC %d (off mask %d); hook on the fighters' frame line: %s\n", g_fh_out ? "on" : "off", g_fh_det, g_fh_detoff, id ? "installed or waiting for lua2cpp_common" : hook_error());
     if (g_fh_det) printf("[fight] SSBU_DETERMINISTIC: hook on the frame end 710386fc30 (dropped refreshes -> extra logic frames): %s\n",
-                         hook_install(0x710386fc30ull, fh_frame_end, NULL, &g_fh_orig_frame_end) ? "installed" : hook_error());
+                         hook_install(GA(0x710386fc30ULL), fh_frame_end, NULL, &g_fh_orig_frame_end) ? "installed" : hook_error());
     atexit(fh_exit);
 }
 static void fd_exit(void) { printf("[debug] %lld commands executed, %lld frames skipped because a differential recording was open\n", g_fd_done, g_fd_waited); fflush(stdout); }

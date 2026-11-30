@@ -148,7 +148,7 @@ def run_offline(mods, trace=False):
     if trace:
         env['SSBU_FIGHTER_OFFLINE_TRACE'] = '1'
     try:
-        r = subprocess.run([os.path.join(STUDY, EXE), os.path.join('..', 'binaries', '13.0.4', 'main.elf'), '900'], cwd=STUDY, env=env,
+        r = subprocess.run([os.path.join(STUDY, EXE), os.path.join('..', 'binaries', 'game', 'main.elf'), '900'], cwd=STUDY, env=env,
                            capture_output=True, text=True, errors='replace', timeout=1500)
         return r.stdout + r.stderr
     except subprocess.TimeoutExpired as e:

@@ -33,8 +33,12 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STEPS = ['deps', 'stage', 'convert', 'modules', 'tables', 'lift', 'sdk', 'compile', 'nro', 'link', 'check']
-GAME_TEXT_SIZE, SDK_TEXT_SIZE = 0x39c7e90, 0x540950          # 13.0.4: the lifter's constants (recomp.py, sdklift.py)
-EXE = 'ssbu_native.exe'
+LINUX = sys.platform.startswith('linux')
+# Supported builds of main (code size of the first segment -> version). The lifter reads the layout from the file
+# (recomp.py); the runtime maps the dozen game addresses it names by version (runtime/game_layout.h).
+GAME_TEXT_SIZES = {0x39c7e90: '13.0.4', 0x39c7a90: '13.0.2'}
+SDK_TEXT_SIZE = 0x540950                                      # the same sdk module in 13.0.2 and 13.0.4
+EXE = 'ssbu_native' if LINUX else 'ssbu_native.exe'
 
 
 # ---------------------------------------------------------------------------------------------- helpers
@@ -66,7 +70,7 @@ class Ctx:
         self.a = a
         self.build = os.path.abspath(a.build or os.path.join(REPO, 'build'))
         self.work = os.path.join(self.build, 'work')
-        self.bin = os.path.join(self.build, 'binaries', '13.0.4')
+        self.bin = os.path.join(self.build, 'binaries', 'game')
         self.logs = os.path.join(self.build, 'logs')
         self.state_file = os.path.join(self.build, 'state.json')
         self.state = {}
@@ -92,6 +96,8 @@ class Ctx:
             env['SDL3_ROOT'] = t['sdl3']
         if 'vulkan' in t:
             env['VULKAN_HEADERS'] = t['vulkan']
+        if self.state.get('game_version'):
+            env['RECOMP_GAME_VERSION'] = self.state['game_version']      # game_addr.h: the game addresses of this build
         if 'glslang' in t:
             env['GLSLANG_ROOT'] = t['glslang']
         if 'suyu' in t:
@@ -123,7 +129,60 @@ def find_first(cands, probe):
 
 
 # ---------------------------------------------------------------------------------------------- steps
+def step_deps_linux(cx):
+    """Fedora / Linux: clang from the system (or --llvm), SDL3 / Vulkan / glslang / opus / ffmpeg as distribution
+    development packages (dnf5 install SDL3-devel vulkan-headers vulkan-loader-devel glslang-devel opus-devel
+    ffmpeg-devel lld), a yuzu-family checkout of src/core/hle/service/mii for the self-test data."""
+    a = cx.a
+    clang = os.path.join(a.llvm, 'bin', 'clang') if a.llvm else (os.environ.get('LLVM_ROOT') and os.path.join(os.environ['LLVM_ROOT'], 'bin', 'clang')) or shutil.which('clang')
+    if not clang or not os.path.exists(clang):
+        raise Fail('clang not found (sudo dnf5 install clang lld, or --llvm <folder with bin/clang>)')
+    ver = subprocess.run([clang, '--version'], capture_output=True, text=True).stdout.splitlines()[0]
+    say('  clang: %s   [%s]' % (ver, clang))
+    if 'version 9.' not in ver and 'version 8.' not in ver:
+        say('  note: the lifted code was only ever compiled with clang 8 and 9 on Windows; %s is used with the same flags' % ver)
+    cx.tools['clang'] = clang
+    if not shutil.which('ld.lld'):
+        raise Fail('ld.lld not found (sudo dnf5 install lld): the game library is linked with lld')
+    probe = os.path.join(cx.build, 'probe')
+    os.makedirs(probe, exist_ok=True)
+    with open(os.path.join(probe, 'p.c'), 'w') as f:
+        f.write('#include <SDL3/SDL.h>\n#include <vulkan/vulkan.h>\n#include <opus/opus.h>\n#include <libavcodec/avcodec.h>\n#include <ft2build.h>\n#include FT_FREETYPE_H\n'
+                '#include <GL/gl.h>\n#include <glslang/Include/glslang_c_interface.h>\n#include <stdio.h>\n'
+                'int main(void){FT_Library l; if (FT_Init_FreeType(&l)) return 1; puts("ok");return glGetError() == 12345;}\n')
+    pc = subprocess.run(['pkg-config', '--cflags', '--libs', 'sdl3', 'opus', 'gl', 'freetype2', 'libavcodec', 'libavformat', 'libavutil', 'libswscale', 'libswresample'],
+                        capture_output=True, text=True).stdout.split()
+    r = subprocess.run([clang, os.path.join(probe, 'p.c'), '-o', os.path.join(probe, 'p'), '-fuse-ld=lld'] + pc, capture_output=True, text=True)
+    if r.returncode or subprocess.run([os.path.join(probe, 'p')], capture_output=True, text=True).stdout.strip() != 'ok':
+        raise Fail('clang cannot build a program with SDL3, Vulkan, OpenGL, FreeType, glslang, opus and ffmpeg headers:\n  sudo dnf5 install SDL3-devel vulkan-headers vulkan-loader-devel '
+                   'glslang-devel spirv-tools-devel opus-devel freetype-devel libglvnd-devel ffmpeg-devel lld   (ffmpeg-devel: RPM Fusion free)\n' + r.stderr[-800:])
+    say('  clang + lld + SDL3 + Vulkan + OpenGL + FreeType + glslang + opus + ffmpeg headers: ok')
+    for lib in ('libglslang.a', 'libSPIRV-Tools-opt.so'):
+        if not any(os.path.exists(os.path.join(d, lib)) for d in ('/usr/lib64', '/usr/lib', '/usr/local/lib64', '/usr/local/lib')):
+            raise Fail('%s not found (sudo dnf5 install glslang-devel spirv-tools-devel): the glslang shim links it' % lib)
+    for key, sub, probe_rel in (('sdl3', 'SDL3', os.path.join('include', 'SDL3', 'SDL.h')),
+                                ('vulkan', 'Vulkan-Headers', os.path.join('include', 'vulkan', 'vulkan.h')),
+                                ('glslang', 'glslang', os.path.join('include', 'glslang', 'Include', 'glslang_c_interface.h'))):
+        found = find_first([getattr(a, key if key != 'vulkan' else 'vulkan_headers'), os.environ.get({'sdl3': 'SDL3_ROOT', 'vulkan': 'VULKAN_HEADERS', 'glslang': 'GLSLANG_ROOT'}[key]),
+                            os.path.join(REPO, 'deps', sub), '/usr'], lambda d, p=probe_rel: os.path.exists(os.path.join(d, p)))
+        if not found:
+            raise Fail('%s headers not found (%s)' % (sub, probe_rel))
+        cx.tools[key] = found
+        say('  %-14s %s' % (sub, found))
+    found = find_first([a.suyu, os.environ.get('SUYU_ROOT'), os.path.join(REPO, 'deps', 'suyu')],
+                       lambda d: os.path.exists(os.path.join(d, 'src', 'core', 'hle', 'service', 'mii', 'types', 'raw_data.cpp')))
+    if not found:
+        raise Fail('a yuzu-family source checkout was not found (--suyu <folder>); only src/core/hle/service/mii is read, e.g.\n'
+                   '  git clone --depth 1 --filter=blob:none --sparse https://git.eden-emu.dev/eden-emu/eden.git deps/suyu && '
+                   'git -C deps/suyu sparse-checkout set src/core/hle/service/mii')
+    cx.tools['suyu'] = found
+    say('  %-14s %s' % ('suyu (mii)', found))
+    step_dump(cx)
+
+
 def step_deps(cx):
+    if LINUX:
+        return step_deps_linux(cx)
     a = cx.a
     say('  python %s' % sys.version.split()[0])
     missing = []
@@ -176,8 +235,11 @@ def step_deps(cx):
     if not vs:
         raise Fail('Visual Studio / Build Tools with "MSVC v14x x64/x86 build tools" not found (needed for the glslang shim)')
     say('  MSVC (glslang shim): %s' % vs)
+    step_dump(cx)
 
-    # the dump
+
+def step_dump(cx):
+    a = cx.a
     dump = a.dump
     exefs = a.exefs or (os.path.join(dump, 'exefs') if dump else None)
     romfs = a.romfs or (os.path.join(dump, 'romfs') if dump else None)
@@ -238,14 +300,17 @@ def step_convert(cx):
     d = cx.state['dump']
     os.makedirs(cx.bin, exist_ok=True)
     conv = os.path.join(REPO, 'tools', 'extract', 'nso2elf.py')
-    for name, want in (('main', GAME_TEXT_SIZE), ('sdk', SDK_TEXT_SIZE)):
+    for name in ('main', 'sdk'):
         out = cx.run('convert', [sys.executable, conv, os.path.join(d['exefs'], name), os.path.join(cx.bin, name + '.elf')], cwd=REPO, log='convert_' + name)
         seg0 = next((l for l in out.splitlines() if l.startswith('seg 0')), '')
         got = int(seg0.split('size ')[1].split()[0], 16) if 'size ' in seg0 else 0
-        if 'MISMATCH' in out or got != want:
-            raise Fail('%s is not the expected build (code size %#x, expected %#x for 13.0.4, or a segment hash mismatch): '
-                       'this port only handles Super Smash Bros. Ultimate 13.0.4 (update applied)' % (name, got, want))
-        say('  %s -> %s.elf   code %.1f MB, segment hashes ok' % (name, name, got / 1048576.0))
+        ok = got in GAME_TEXT_SIZES if name == 'main' else got == SDK_TEXT_SIZE
+        if 'MISMATCH' in out or not ok:
+            raise Fail('%s is not a supported build (code size %#x, or a segment hash mismatch): this port handles Super Smash Bros. '
+                       'Ultimate %s (update applied)' % (name, got, ' and '.join(sorted(set(GAME_TEXT_SIZES.values())))))
+        if name == 'main':
+            cx.state['game_version'] = GAME_TEXT_SIZES[got]
+        say('  %s -> %s.elf   code %.1f MB, segment hashes ok%s' % (name, name, got / 1048576.0, '   (version %s)' % GAME_TEXT_SIZES[got] if name == 'main' else ''))
     for name in os.listdir(d['exefs']):                 # main.npdm (main thread stack size) and the other ExeFS files sit beside the ELFs
         if os.path.isfile(os.path.join(d['exefs'], name)):
             shutil.copy2(os.path.join(d['exefs'], name), os.path.join(cx.bin, name))
@@ -339,6 +404,13 @@ def step_nro(cx):
 
 
 def step_link(cx):
+    if LINUX:       # build.py link also makes libssbu_glslang.so (the glslang shim) on Linux
+        cx.run('link', [sys.executable, 'build.py', 'link'], env=cx.env(**{k: v for k, v in build_env(cx).items() if k != 'RECOMP_NRO_SUFFIX'}, RECOMP_EXE=EXE))
+        for f in (EXE, 'libssbu_glslang.so', 'ssbu_game_eh_o1.dll'):
+            if not os.path.exists(os.path.join(cx.work, f)):
+                raise Fail('%s was not produced' % f)
+        say('  %s %.1f MB, libssbu_glslang.so, ssbu_game_eh_o1.dll (ELF shared object) beside it' % (EXE, os.path.getsize(os.path.join(cx.work, EXE)) / 1048576.0))
+        return
     cx.run('link', [os.environ.get('COMSPEC', 'cmd.exe'), '/c', os.path.join(cx.work, 'build_glslang.bat')], env=cx.env())
     cx.run('link', [sys.executable, 'build.py', 'link'], env=cx.env(**{k: v for k, v in build_env(cx).items() if k != 'RECOMP_NRO_SUFFIX'}, RECOMP_EXE=EXE))
     exe = os.path.join(cx.work, EXE)
@@ -376,7 +448,7 @@ def step_check(cx):
     py, w = sys.executable, cx.work
     cx.run('check', [py, 'difftest.py', 'sample'], log='check_difftest')
     cx.run('check', [py, 'difftest.py', 'gen'], log='check_difftest')
-    cx.run('check', [cx.tools['clang'], '-O0', '-w', '-fno-strict-aliasing', '-I', '.', 'difftest_gen.c', 'difftest_host.c', '-o', 'difftest.exe'], log='check_difftest')
+    cx.run('check', [cx.tools['clang'], '-O0', '-w', '-fno-strict-aliasing'] + (['-D_GNU_SOURCE', '-I', 'linux'] if LINUX else []) + ['-I', '.', 'difftest_gen.c', 'difftest_host.c'] + (['linux/win_compat.c'] if LINUX else []) + ['-o', 'difftest.exe'] + (['-lm', '-ldl', '-lpthread'] if LINUX else []), log='check_difftest')
     out = cx.run('check', [py, 'difftest.py', 'check'], env=cx.env(DIFFTEST_EXE=os.path.join(w, 'difftest.exe')), log='check_difftest')
     line = next((l for l in out.splitlines() if l.startswith('tests:')), '')
     if not line:

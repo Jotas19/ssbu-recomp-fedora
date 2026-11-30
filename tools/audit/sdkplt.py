@@ -1,7 +1,7 @@
 """python tools_audit/sdkplt.py <plt stub addr hex> ...   -> the SDK symbol each PLT stub of sdk.elf jumps to"""
 import struct, sys
 import os
-d = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '..', 'binaries', '13.0.4', 'sdk.elf'), 'rb').read()
+d = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '..', 'binaries', 'game', 'sdk.elf'), 'rb').read()
 OFF = 0x1000
 dyn = {}
 o = 0xc2a8f8

@@ -8,19 +8,42 @@ Usage:
     python recomp.py lift  <out.c> <root_addr>[,<root_addr>...]   lift roots and their callees
     python recomp.py cover                                         whole-binary coverage statistics
 """
+import os
 import struct
 import sys
 import collections
 
-ELF = r'..\binaries\13.0.4\main.elf'
+ELF = os.environ.get('RECOMP_ELF') or os.path.join('..', 'binaries', 'game', 'main.elf')
 BASE = 0x7100000000
 FILE_OFF = 0x1000
-TEXT_SIZE = 0x39c7e90
-RELA, RELASZ = 0x39c8070, 0x7ad0d8
-JMPREL, PLTRELSZ = 0x4175148, 0xc600
-SYMTAB, STRTAB = 0x4197610, 0x41c11f0
 
 IMG = open(ELF, 'rb').read()
+
+
+def _layout(img):
+    """Text size (first program header) and the dynamic tables of main.elf (nso2elf output). The values were
+    constants of 13.0.4 (text 0x39c7e90, RELA 0x39c8070/0x7ad0d8, JMPREL 0x4175148/0xc600, .dynsym 0x4197610,
+    .dynstr 0x41c11f0); read from the file they also fit 13.0.2 (text 0x39c7a90, the tables at the same places)."""
+    phoff, = struct.unpack_from('<Q', img, 0x20)
+    phnum, = struct.unpack_from('<H', img, 0x38)
+    text_size = dyn_vaddr = None
+    for i in range(phnum):
+        p_type, _, _, p_vaddr, _, p_filesz, _, _ = struct.unpack_from('<IIQQQQQQ', img, phoff + i * 0x38)
+        if p_type == 1 and text_size is None:
+            text_size = p_filesz
+        if p_type == 2:
+            dyn_vaddr = p_vaddr
+    tags, o = {}, FILE_OFF + dyn_vaddr
+    while True:
+        t, v = struct.unpack_from('<qQ', img, o)
+        o += 16
+        if t == 0:
+            break
+        tags.setdefault(t, v)
+    return text_size, tags[7], tags[8], tags[23], tags[2], tags[6], tags[5]
+
+
+TEXT_SIZE, RELA, RELASZ, JMPREL, PLTRELSZ, SYMTAB, STRTAB = _layout(IMG)
 
 
 # Instruction patch list (N3, plan\phases\N3_new_kind.md): DEFAULT OFF. A patch replaces one instruction word of the

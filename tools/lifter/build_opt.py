@@ -39,7 +39,7 @@ import build          # noqa: E402  (reads the environment at import)
 import build_nro      # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CLANG = os.environ.get('RECOMP_CLANG', r'C:\llvm-9.0.0\bin\clang.exe')
+CLANG = os.environ.get('RECOMP_CLANG', 'clang' if build.LINUX else r'C:\llvm-9.0.0\bin\clang.exe')
 OPT = os.environ.get('RECOMP_OPT', '-O1')
 EXTRA = ['-ffp-contract=off'] + os.environ.get('RECOMP_CFLAGS', '').split()
 OPTNONE_LINES = int(os.environ.get('RECOMP_OPTNONE_LINES', '20000'))
@@ -89,7 +89,10 @@ def run_limited(cmd, limit):
         out, _ = p.communicate(timeout=limit)
         return p.returncode, out.decode('latin-1')[-2000:], time.time() - t
     except subprocess.TimeoutExpired:
-        subprocess.run(['taskkill', '/PID', str(p.pid), '/T', '/F'], capture_output=True)      # this compiler and its -cc1 child only
+        if build.LINUX:
+            p.kill()                                     # clang runs -cc1 in-process on Linux: one process
+        else:
+            subprocess.run(['taskkill', '/PID', str(p.pid), '/T', '/F'], capture_output=True)      # this compiler and its -cc1 child only
         p.communicate()
         return None, '', time.time() - t
 
@@ -131,7 +134,7 @@ def report(objdir):
 def compile_one_main(name):
     src = os.path.join(build.GEN, name)
     obj = os.path.join(build.OBJ, name[:-2] + '.obj')
-    code, out, secs, note = compile_file(src, obj, ['-w', '-fno-strict-aliasing', '-I', HERE, '-I', build.GEN])
+    code, out, secs, note = compile_file(src, obj, ['-w', '-fno-strict-aliasing'] + build.PIC + ['-I', HERE, '-I', build.GEN])
     if note or secs > 60:
         line = '%-12s %6.0fs  %s' % (name, secs, note)
         _report.append(line)

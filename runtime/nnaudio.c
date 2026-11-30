@@ -46,6 +46,9 @@
 #include <string.h>
 #include <windows.h>
 #include <mmsystem.h>
+#ifdef __linux__
+#include <SDL3/SDL.h>
+#endif
 #include "runtime.h"
 #include "hostrt.h"
 
@@ -272,7 +275,8 @@ static void audio_OpenDefaultAudioOut(Ctx *c) {       /* (AudioOut *, nn::os::Sy
             char exe[MAX_PATH] = "";
             GetModuleFileNameA(NULL, exe, sizeof exe);
             const char *base = strrchr(exe, '\\') ? strrchr(exe, '\\') + 1 : exe, *vol = getenv("SSBU_VOLUME");
-            int percent = vol ? atoi(vol) : (!_stricmp(base, "ssbu_native.exe") || !_stricmp(base, "ssbu_user.exe")) ? 100 : 0;
+            if (strrchr(base, '/')) base = strrchr(base, '/') + 1;
+            int percent = vol ? atoi(vol) : (!_stricmp(base, "ssbu_native.exe") || !_stricmp(base, "ssbu_user.exe") || !strcmp(base, "ssbu_native") || !strcmp(base, "ssbu_user")) ? 100 : 0;
             if (percent < 0) percent = 0;
             if (percent > 100) percent = 100;
             DWORD level = (DWORD)(0xffff * percent / 100);
@@ -291,6 +295,9 @@ static void audio_OpenDefaultAudioOut(Ctx *c) {       /* (AudioOut *, nn::os::Sy
     LeaveCriticalSection(&g_lock);
     printf("nn::audio: OpenDefaultAudioOut: game asks %u Hz, %u channels -> %d Hz, %d channels, 16-bit, %s\n",
            want_rate, want_channels, g_rate, g_channels, g_wave ? "waveOut device open" : "no host device");
+#ifdef __linux__
+    {   const char *drv = SDL_GetCurrentAudioDriver(); if (g_wave && drv) printf("nn::audio: host audio through SDL3 (%s)\n", drv); }
+#endif
     RET(0);
 }
 
@@ -445,13 +452,18 @@ static void audio_CloseAudioOut(Ctx *c) {             /* (AudioOut *) */
  * service object is created, i.e. it arrives signalled, and again whenever the output device changes.
  * Here: the output device is the Windows default render endpoint; IMMNotificationClient::OnDefaultDeviceChanged
  * (render, console role) signals the event. */
+static volatile LONG g_device_acquired, g_device_changes;
+#ifdef __linux__
+/* Linux: the output is SDL's default playback device, which follows the session's default sink by itself (PipeWire /
+ * PulseAudio); there is no separate notification here, the event arrives signalled once as on the console. */
+static DWORD WINAPI device_watch_thread(void *arg) { (void)arg; return 0; }
+#else
 typedef struct NotifyClient { const void *const *vtbl; } NotifyClient;
 typedef struct { const void *const *vtbl; } ComObj;
 static const GUID k_clsid_enumerator = {0xbcde0395, 0xe52f, 0x467c, {0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e}};
 static const GUID k_iid_enumerator = {0xa95664d2, 0x9614, 0x4f35, {0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6}};
 static const GUID k_iid_notify = {0x7991eec9, 0x7e89, 0x4d85, {0x83, 0x90, 0x6c, 0x70, 0x3c, 0xec, 0x60, 0xc0}};
 static const GUID k_iid_unknown = {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
-static volatile LONG g_device_acquired, g_device_changes;
 static HRESULT STDMETHODCALLTYPE nc_query(NotifyClient *self, const GUID *iid, void **out) {
     if (!memcmp(iid, &k_iid_notify, sizeof *iid) || !memcmp(iid, &k_iid_unknown, sizeof *iid)) { *out = self; return S_OK; }
     *out = NULL; return E_NOINTERFACE;
@@ -484,6 +496,7 @@ static DWORD WINAPI device_watch_thread(void *arg) {
     Sleep(INFINITE);                                          /* keeps the apartment and the registration alive */
     return 0;
 }
+#endif
 #define AUDIO_DEVICE_NOTIFICATION_ALREADY_ACQUIRED 0x499u
 static void audio_AcquireAudioDeviceNotificationForOutput(Ctx *c) {   /* (nn::os::SystemEvent *) -> Result */
     if (InterlockedCompareExchange(&g_device_acquired, 1, 0) != 0) { RET(AUDIO_DEVICE_NOTIFICATION_ALREADY_ACQUIRED); return; }

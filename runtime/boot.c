@@ -8,10 +8,11 @@
 #include <windows.h>
 #include "runtime.h"
 #include "hostrt.h"
+#include "game_addr.h"
 
 #define NNINIT_STARTUP (GUEST_BASE + 0x2c55e0ULL)
 #define NN_MAIN (GUEST_BASE + 0x2c5620ULL)
-#define INIT_ARRAY (GUEST_BASE + 0x52a7be0ULL)
+#define INIT_ARRAY (GUEST_BASE + GI_INIT_ARRAY)
 #define INIT_ARRAY_SIZE 0x990ULL
 
 #define A0 (c->x[0])
@@ -276,7 +277,7 @@ static DWORD WINAPI guest_main(LPVOID arg) {
 }
 
 int main(int argc, char **argv) {
-    g_elf = argc > 1 ? argv[1] : "..\\binaries\\13.0.4\\main.elf";
+    g_elf = argc > 1 ? argv[1] : "../binaries/game/main.elf";
     setvbuf(stdout, NULL, _IONBF, 0);
     {   /* pad tools and their self-test (nnpad_sdl.c): no game is started */
         int nnhid_pad_selftest(void), nnpad_tool(int, char **);
@@ -337,7 +338,7 @@ int main(int argc, char **argv) {
             for (int i = 19; i < 29; i++) printf("  x%d %016llx%s", i, (unsigned long long)g_main_ctx->x[i], i % 3 == 0 ? "\n" : "");
             printf("\n");
             {   /* the global std::map at 0x710593c3c0 the main thread walks: header and first nodes */
-                uint64_t m = 0x710593c3c0ULL;
+                uint64_t m = GA(0x710593c3c0ULL);
                 printf("map header: [+0]=%llx [+8]=%llx [+10]=%llx  size=%llx\n", (unsigned long long)rd64(m),
                        (unsigned long long)rd64(m + 8), (unsigned long long)rd64(m + 16), (unsigned long long)rd64(m + 24));
                 uint64_t n = rd64(m + 8);

@@ -109,7 +109,7 @@ def run(tag, env_extra, mode='run'):
     t0 = time.time()
     verdict, loaded_seen, unloaded = 'TIMEOUT', False, False
     with open(log, 'w') as out:
-        p = subprocess.Popen([os.path.join(STUDY, exe), os.path.join(STUDY, '..', 'binaries', '13.0.4', 'main.elf'), str(secs + 60)],
+        p = subprocess.Popen([os.path.join(STUDY, exe), os.path.join(STUDY, '..', 'binaries', 'game', 'main.elf'), str(secs + 60)],
                              cwd=STUDY, env=env, stdout=out, stderr=subprocess.STDOUT)
         while time.time() - t0 < secs:
             time.sleep(2)

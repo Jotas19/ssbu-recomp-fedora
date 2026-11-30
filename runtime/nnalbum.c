@@ -58,10 +58,14 @@
  * FNV-1a over the date and content type; an entry whose hash does not match is refused as "file not found". */
 #define COBJMACROS
 #include <windows.h>
+#ifdef __linux__
+#include "ff_writer.h"                                    /* Linux: the movie maker encodes with FFmpeg (linux/ff_writer.c) */
+#else
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <mferror.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -415,7 +419,11 @@ static struct {
     LONG lock_ready;
     int initialized, running, frame_source;                  /* [sdk] 0xc42278, 0xc422f1; frame_source: see the file header */
     uint32_t error;
+#ifdef __linux__
+    FfWriter *writer;
+#else
     IMFSinkWriter *writer;
+#endif
     DWORD video, audio;
     int width, height, fps, rate, channels, has_audio;
     int64_t frames, audio_frames;
@@ -428,13 +436,46 @@ static void mm_lock(void) {
     if (InterlockedCompareExchange(&g_mm.lock_ready, 1, 0) == 0) { InitializeCriticalSection(&g_mm.lock); g_mm.lock_ready = 2; }
     while (g_mm.lock_ready != 2) SwitchToThread();
     EnterCriticalSection(&g_mm.lock);
+#ifdef __linux__
+    (void)t_album_com;
+#else
     if (!t_album_com) { CoInitializeEx(NULL, COINIT_MULTITHREADED); t_album_com = 1; }
+#endif
 }
 static void mm_unlock(void) { LeaveCriticalSection(&g_mm.lock); }
 /* for the graphics backend (nvn_gl.c): the value GetMovieMakerNativeWindow hands to the game, and "pictures will be delivered" */
 uint64_t album_movie_native_window(void) { return (uint64_t)(uintptr_t)g_mm_window_token; }
 void album_movie_frame_source_attach(void) { g_mm.frame_source = 1; }
 
+#ifdef __linux__
+static void mm_release_writer(int delete_file) {
+    if (g_mm.writer) { ffw_free(g_mm.writer); g_mm.writer = NULL; }
+    free(g_mm.nv12); g_mm.nv12 = NULL;
+    if (delete_file && g_mm.tmp_path[0]) DeleteFileA(g_mm.tmp_path);
+}
+static HRESULT mm_open(const uint8_t *param) {
+    int32_t v[10];
+    char err[128] = "";
+    memcpy(v, param + 0x14, sizeof v);                       /* video bit rate, width, height, fps, key interval, audio bit rate, rate, channels, format */
+    g_mm.width = v[1]; g_mm.height = v[2]; g_mm.fps = v[3]; g_mm.rate = v[6]; g_mm.channels = v[7];
+    g_mm.frames = g_mm.audio_frames = 0;
+    if (g_mm.width <= 0 || g_mm.height <= 0 || g_mm.width > 1920 || g_mm.height > 1080 || (g_mm.width & 1) || (g_mm.height & 1) || g_mm.fps <= 0 || g_mm.fps > 60) return E_INVALIDARG;
+    g_mm.has_audio = g_mm.rate > 0 && (g_mm.channels == 1 || g_mm.channels == 2) && v[8] == 2;
+    CreateDirectoryA(album_dir(), NULL);
+    snprintf(g_mm.tmp_path, sizeof g_mm.tmp_path, "%s/recording.tmp.mp4", album_dir());
+    g_mm.video = 0; g_mm.audio = 1;
+    g_mm.writer = ffw_open(win_path(g_mm.tmp_path), g_mm.width, g_mm.height, g_mm.fps, v[0], g_mm.has_audio, g_mm.rate, g_mm.channels, v[5], err, sizeof err);
+    if (!g_mm.writer) { printf("nn::album movie maker: the encoder cannot be opened (%s)\n", err); mm_release_writer(1); return E_FAIL; }
+    g_mm.nv12 = malloc((size_t)g_mm.width * g_mm.height * 3 / 2);
+    return S_OK;
+}
+static HRESULT mm_write(DWORD stream, const void *data, size_t size, int64_t time, int64_t duration) {
+    (void)duration;
+    if (stream == g_mm.video) return ffw_video(g_mm.writer, data, (time * g_mm.fps + 5000000ll) / 10000000ll) ? E_FAIL : S_OK;      /* the picture number, rounded */
+    return ffw_audio(g_mm.writer, data, (int64_t)(size / (size_t)(g_mm.channels * 2))) ? E_FAIL : S_OK;
+}
+#define IMFSinkWriter_Finalize(w) (ffw_finish(w) ? E_FAIL : S_OK)
+#else
 static HRESULT mm_set_video(IMFMediaType *t, const GUID *sub, int w, int h, int fps) {
     HRESULT hr = IMFMediaType_SetGUID(t, &MF_MT_MAJOR_TYPE, &MFMediaType_Video);
     if (SUCCEEDED(hr)) hr = IMFMediaType_SetGUID(t, &MF_MT_SUBTYPE, sub);
@@ -519,6 +560,7 @@ static HRESULT mm_write(DWORD stream, const void *data, size_t size, int64_t tim
     if (b) IMFMediaBuffer_Release(b);
     return hr;
 }
+#endif
 /* One picture of the movie layer (what the game presented to the movie maker's native window): RGBA8, `stride` bytes per
  * row, first row = top unless bottom_up. Any size: it is scaled to the movie's. Returns 0 when it was taken. */
 int album_movie_push_frame(const uint8_t *rgba, int w, int h, int stride, int bottom_up) {

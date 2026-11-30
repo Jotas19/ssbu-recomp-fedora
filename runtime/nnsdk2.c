@@ -38,6 +38,7 @@ void nnnet_register_final(void);
 
 #define P(v) ((uint64_t)(uintptr_t)(v))
 #include "sdktest_data.h"
+#include "game_addr.h"
 
 static ImportFn handler(const char *name) {
     ImportFn f = import_lookup(name);
@@ -600,7 +601,7 @@ static void eh_main_test(void) {
            (unsigned long long)P(g_ehm_self), (unsigned long long)P(g_ehm_other), (unsigned long long)g_ehm_table[0], thrower);
     fflush(stdout);
     c->x[0] = P(g_ehm_self); c->x[1] = P(g_ehm_other); c->x[30] = 0;
-    call_guest(c, 0x71038697e0ULL);
+    call_guest(c, GA(0x71038697e0ULL));
     printf("EH main test: FAILED: the function returned (no exception left it); target word 0 = %llx\n", (unsigned long long)g_ehm_self[0]);
     fflush(stdout);
     ExitProcess(97);

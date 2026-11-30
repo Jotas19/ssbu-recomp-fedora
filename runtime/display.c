@@ -68,6 +68,70 @@ static void speed_init(void) {
 }
 
 int oe_exit_request(void);                            /* nnmisc.c */
+#ifdef __linux__
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
+static char g_title[96];
+/* Linux: an SDL3 window (Wayland, or X11 through XWayland; SDL_VIDEO_DRIVER=x11 to choose). Its event loop runs on this
+ * thread: closing the window is the exit request, as WM_CLOSE on Windows; key and focus events feed the virtual-key
+ * table of win_gui.c that nnhid.c / nnpad_sdl.c read. Created with SDL_WINDOW_VULKAN or SDL_WINDOW_OPENGL for the
+ * renderer nvn_gl_start will pick (same rule: SSBU_RENDERER, else graphics.ini). */
+static DWORD WINAPI window_thread(LPVOID arg) {
+    (void)arg;
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+    SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "0");
+    SDL_SetHint(SDL_HINT_APP_ID, "ssbu-recomp");
+    if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) { printf("display: SDL video could not start: %s\n", SDL_GetError()); fflush(stdout); ExitProcess(5); }
+    const GfxOptions *go = gfx_options();
+    const char *re = getenv("SSBU_RENDERER");
+    int vk = re && re[0] ? !strcmp(re, "vk") : !go->renderer;
+    int cw = go->width, ch = go->height;
+    SDL_WindowFlags flags = (vk ? SDL_WINDOW_VULKAN : SDL_WINDOW_OPENGL) | SDL_WINDOW_RESIZABLE;
+    if (go->window_mode) {
+        const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+        if (dm) { cw = dm->w; ch = dm->h; }
+        flags |= go->window_mode == 2 ? SDL_WINDOW_FULLSCREEN : SDL_WINDOW_BORDERLESS;
+    }
+    /* Only the copies a person plays (ssbu_native, ssbu_user, or SSBU_SHOW=1) get a window on screen; test copies
+     * started under any other name keep theirs hidden. SSBU_TITLE names the window. */
+    char exe[MAX_PATH] = "";
+    GetModuleFileNameA(NULL, exe, sizeof exe);
+    const char *base = strrchr(exe, '/') ? strrchr(exe, '/') + 1 : exe, *show = getenv("SSBU_SHOW");
+    int visible = show ? atoi(show) != 0 : (!strcmp(base, "ssbu_native") || !strcmp(base, "ssbu_user") || !_stricmp(base, "ssbu_native.exe") || !_stricmp(base, "ssbu_user.exe"));
+    if (!visible) flags |= SDL_WINDOW_HIDDEN;
+    snprintf(g_title, sizeof g_title, "%s", getenv("SSBU_TITLE") ? getenv("SSBU_TITLE") : "SSBU native (study build)");
+    if (!vk) { SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1); SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8); SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8); SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8); }
+    SDL_Window *w = SDL_CreateWindow(g_title, cw, ch, flags);
+    if (!w) { printf("display: SDL_CreateWindow failed: %s\n", SDL_GetError()); fflush(stdout); ExitProcess(5); }
+    printf("display: window %s, client %dx%d (graphics.ini), SDL video driver %s%s\n", go->window_mode == 2 ? "fullscreen" : go->window_mode ? "borderless" : "windowed",
+           cw, ch, SDL_GetCurrentVideoDriver(), visible ? "" : ", hidden (test copy)");
+    SDL_DisableScreenSaver();
+    g_hwnd = (HWND)w;
+    win_gui_set_window(g_hwnd);
+    win_gui_focus(visible && (SDL_GetWindowFlags(w) & SDL_WINDOW_INPUT_FOCUS) != 0);
+    InterlockedExchange(&g_ready, 1);
+    for (;;) {
+        SDL_Event e;
+        if (!SDL_WaitEventTimeout(&e, 50)) continue;
+        do {
+            switch (e.type) {
+            case SDL_EVENT_QUIT:
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED:      /* the exit request: nn::oe decides (nnmisc.c oe_exit_request) */
+                printf("\nwindow closed by the user after %lld frames\n", (long long)g_frames);
+                if (!oe_exit_request()) report_and_exit(0);
+                break;
+            case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP:
+                win_gui_key((int)e.key.scancode, e.type == SDL_EVENT_KEY_DOWN);
+                break;
+            case SDL_EVENT_WINDOW_FOCUS_GAINED: win_gui_focus(1); break;
+            case SDL_EVENT_WINDOW_FOCUS_LOST: win_gui_focus(0); break;
+            default: break;
+            }
+        } while (SDL_PollEvent(&e));
+    }
+    return 0;
+}
+#else
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_CLOSE) {                             /* the exit request: nn::oe decides (nnmisc.c oe_exit_request) whether the game ends now or after its exit-request handling section */
         printf("\nwindow closed by the user after %lld frames\n", (long long)g_frames);
@@ -125,6 +189,7 @@ static DWORD WINAPI window_thread(LPVOID arg) {
     while (GetMessageA(&msg, NULL, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageA(&msg); }
     return 0;
 }
+#endif
 
 /* Signals the guest's vsync event 60 times per second. */
 static DWORD WINAPI vsync_thread(LPVOID arg) {

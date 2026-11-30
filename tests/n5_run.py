@@ -56,7 +56,7 @@ def main():
             env[k] = v
     t0 = time.time()
     with open(log, 'w') as out:
-        p = subprocess.Popen([os.path.join(STUDY, exe), os.path.join(STUDY, '..', 'binaries', '13.0.4', 'main.elf'), str(secs + 60)],
+        p = subprocess.Popen([os.path.join(STUDY, exe), os.path.join(STUDY, '..', 'binaries', 'game', 'main.elf'), str(secs + 60)],
                              cwd=STUDY, env=env, stdout=out, stderr=subprocess.STDOUT)
         verdict = 'TIMEOUT'
         while time.time() - t0 < secs:

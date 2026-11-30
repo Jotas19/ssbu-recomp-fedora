@@ -82,7 +82,7 @@ static void load_image(const char *elf) {
 }
 
 int main(int argc, char **argv) {
-    const char *elf = argc > 1 ? argv[1] : "..\\binaries\\13.0.4\\main.elf";
+    const char *elf = argc > 1 ? argv[1] : "../binaries/game/main.elf";
     const char *zst = argc > 2 ? argv[2] : "test.zst";
     const char *raw = argc > 3 ? argv[3] : "test.raw";
     load_image(elf);

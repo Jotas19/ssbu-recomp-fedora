@@ -5,11 +5,12 @@
 #include <windows.h>
 #include "runtime.h"
 #include "hostrt.h"
+#include "game_addr.h"
 
 #define FILE_OFF 0x1000ULL
-#define FILE_IMAGE 0x52a8570ULL
+#define FILE_IMAGE GI_FILE_IMAGE        /* game_addr.h: per build of main */
 #define IMAGE_SIZE 0x7500000ULL
-#define GUEST_RO_END 0x4f16000ULL        /* start of the data segment (third PT_LOAD of main.elf): text and read-only data end here */
+#define GUEST_RO_END GI_RO_END        /* start of the data segment (third PT_LOAD of main.elf): text and read-only data end here */
 #define RELA 0x39c8070ULL
 #define RELASZ 0x7ad0d8ULL
 #define JMPREL 0x4175148ULL

@@ -3,6 +3,9 @@
  * the host functions the lifted code calls are forwarded through pointers nnro.c hands over when it
  * loads the DLL. `nro_import` is what the module's PLT stubs call (see ro_study\recomp_nro.py). */
 #include "runtime.h"
+#ifndef _WIN32
+#define __declspec(x) __attribute__((visibility("default")))      /* Linux: an ELF shared object exports by visibility */
+#endif
 
 typedef struct {
     void (*call_indirect)(Ctx *, uint64_t);

@@ -16,8 +16,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 #     RECOMP_GEN=gen_eh RECOMP_OBJ=obj_eh RECOMP_DLL=ssbu_game_eh.dll python build.py compile --opt=-O0   (and: ... python build.py link)
 GEN = os.path.join(HERE, os.environ.get('RECOMP_GEN', 'gen_eh_o2'))      # side-by-side builds: RECOMP_GEN / RECOMP_OBJ / RECOMP_DLL / RECOMP_SHIM
 OBJ = os.path.join(HERE, os.environ.get('RECOMP_OBJ', 'obj_eh_o1'))
-CLANG = os.environ.get('RECOMP_CLANG', r'C:\llvm-8.0.0\bin\clang.exe')      # scripts\setup.py sets RECOMP_CLANG (LLVM/clang 9.0.0)
-CFLAGS = ['-c', '-O1', '-w', '-fno-strict-aliasing', '-I', HERE, '-I', GEN]
+LINUX = sys.platform.startswith('linux')
+CLANG = os.environ.get('RECOMP_CLANG', 'clang' if LINUX else r'C:\llvm-8.0.0\bin\clang.exe')      # scripts\setup.py sets RECOMP_CLANG (LLVM/clang 9.0.0)
+# Linux: the game library and the module libraries are ELF shared objects (the file names stay *.dll / *.obj so the
+# loader code and the build scripts keep one set of names). -fPIC for them; -Bsymbolic at link so a library's calls to
+# its own functions (the forwarders of game_shim.c / nro_shim.c have the same names in every library) bind inside it.
+PIC = ['-fPIC', '-fno-semantic-interposition'] if LINUX else []
+SO_LINK = ['-fuse-ld=lld', '-Wl,-Bsymbolic', '-Wl,--no-undefined'] if LINUX else []
+CFLAGS = ['-c', '-O1', '-w', '-fno-strict-aliasing'] + PIC + ['-I', HERE, '-I', GEN]
 HOST_SOURCES = ['hostrt.c', 'boot.c', 'nnsdk.c', 'libcxx.c', 'os_threads.c', 'nvn_stub.c', 'nvn_gl.c', 'nvn_vk.c', 'mx_translate.c', 'tex_decode.c', 'nnfs.c', 'clib.c', 'nntime.c', 'nnhid.c', 'nnpad_sdl.c','sdkdata.c', 'display.c', 'nnpl.c', 'nnfontll.c', 'nnmovie.c', 'nnmisc.c', 'nnaudio.c', 'nnro.c', 'nro_registry.c', 'nnmovie_mf.c', 'nniostream.c', 'nncxxrt.c', 'nncxxlib.c', 'nnlibc2.c',
                 'sdklift_gen.c', 'sdklift_rt.c', 'nnsdk2.c', 'nnmii.c', 'nnapplet.c', 'nnalbum.c', 'nnnet.c', 'nnfsdir.c', 'nnunwind.c', 'nvn_sdk.c', 'nvn_c4.c', 'nvn_c5.c', 'hitch.c', 'gfx_options.c', 'debug_mode.c']
 # A handful of files hold functions so large that clang -O1 needs more than an hour on them;
@@ -77,6 +83,36 @@ HOST_FLAGS = ['-O1', '-w', '-fno-strict-aliasing', '-I', HERE, '-I', GEN, '-Dfn_
               '-I', os.path.join(os.environ.get('VULKAN_HEADERS', os.path.join(HERE, '..', 'reference', 'upstream', 'Vulkan-Headers')), 'include')]      # Khronos headers for nvn_vk.c (track V)
 SDL_DIR = os.path.join(os.environ.get('SDL3_ROOT', os.path.join(HERE, '..', 'reference', 'upstream', 'SDL3-3.4.18-VC', 'SDL3-3.4.18')), 'lib', 'x64')      # SDL3 for nnpad_sdl.c; SDL3.dll is copied beside the exe at link (SDL3_ROOT / VULKAN_HEADERS: scripts\setup.py)
 LIBS = ['-luser32', '-lgdi32', '-lwinmm', '-lmfplat', '-lmfreadwrite', '-lmfuuid', '-lole32', '-lshlwapi']
+# Linux (Fedora port): the Win32 subset (linux/windows.h and the files below) stands in for the Windows libraries; SDL3,
+# FFmpeg and FreeType are the distribution's development packages (pkg-config). linux/ comes first on the include path,
+# so <windows.h>, <mmsystem.h>, <winsock2.h>, <GL/gl.h> are the port's own. The game version (RECOMP_GAME_VERSION, set by
+# scripts/setup.py from the convert step) selects the game addresses of game_addr.h.
+LINUX_SOURCES = ['linux/win_compat.c', 'linux/win_gui.c', 'linux/win_audio.c', 'linux/ff_writer.c', 'linux/ff_reader.c']
+LINUX_PKGS = ['sdl3', 'gl', 'freetype2', 'libavcodec', 'libavformat', 'libavutil', 'libswscale', 'libswresample']
+GLSLANG_LIBS = ['-lglslang', '-lglslang-default-resource-limits', '-lMachineIndependent', '-lGenericCodeGen', '-lOSDependent', '-lSPIRV',
+                '-lSPIRV-Tools-opt', '-lSPIRV-Tools', '-lstdc++', '-lm', '-lpthread']
+def pkg_config(*args):
+    r = subprocess.run(['pkg-config'] + list(args) + LINUX_PKGS, capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit('pkg-config %s failed: %s (sudo dnf5 install SDL3-devel freetype-devel ffmpeg-devel)' % (' '.join(args), r.stderr.strip()))
+    return r.stdout.split()
+if LINUX:
+    _ver = os.environ.get('RECOMP_GAME_VERSION', '13.0.4').replace('.', '')
+    HOST_FLAGS = ['-O1', '-w', '-fno-strict-aliasing', '-D_GNU_SOURCE', '-DSSBU_GAME_VERSION=%s' % _ver, '-I', os.path.join(HERE, 'linux')] + HOST_FLAGS[3:] + pkg_config('--cflags')
+    HOST_SOURCES = HOST_SOURCES + LINUX_SOURCES
+
+
+def build_glslang_shim():
+    """Linux: libssbu_glslang.so beside the exe (Windows: build_glslang.bat makes ssbu_glslang.dll); the runtime loads it by name."""
+    out = os.path.join(HERE, 'libssbu_glslang.so')
+    src = os.path.join(HERE, 'vk_glslang_shim.c')
+    if os.path.exists(out) and os.path.getmtime(out) >= os.path.getmtime(src):
+        return 0
+    inc = ['-I', os.path.join(os.environ['GLSLANG_ROOT'], 'include')] if os.environ.get('GLSLANG_ROOT') and os.environ['GLSLANG_ROOT'] != '/usr' else []
+    r = subprocess.run([CLANG, '-shared', '-fPIC', '-O2', '-w', '-D_GNU_SOURCE', '-I', os.path.join(HERE, 'linux')] + inc + [src, '-o', out, '-fuse-ld=lld', '-Wl,--no-undefined'] + GLSLANG_LIBS,
+                       capture_output=True, text=True)
+    print((r.stdout + r.stderr)[-3000:])
+    return r.returncode
 
 
 def build_game_dll():
@@ -85,13 +121,14 @@ def build_game_dll():
     shim = os.path.join(HERE, os.environ.get('RECOMP_SHIM', 'game_shim_eh.c'))
     objs = sorted(os.path.join(OBJ, n) for n in os.listdir(OBJ) if n.endswith('.obj'))
     newest = max([os.path.getmtime(o) for o in objs] + [os.path.getmtime(shim)])
-    if os.path.exists(dll) and os.path.exists(lib) and os.path.getmtime(dll) >= newest:
+    if os.path.exists(dll) and (LINUX or os.path.exists(lib)) and os.path.getmtime(dll) >= newest:
         return 0
     rsp = os.path.join(HERE, GAME_DLL + '.rsp')
     with open(rsp, 'w') as f:
         f.write('\n'.join('"%s"' % o.replace('\\', '/') for o in objs))
     t0 = time.time()
-    r = subprocess.run([CLANG, '-shared', '-O1', '-w', '-I', HERE, '-I', GEN, shim, '@' + rsp, '-o', dll], capture_output=True, text=True)
+    r = subprocess.run([CLANG, '-shared', '-O1', '-w'] + PIC + SO_LINK + ['-I', HERE, '-I', GEN, shim, '@' + rsp, '-o', dll]
+                       + (['-Wl,-soname,' + os.path.basename(dll), '-lm'] if LINUX else []), capture_output=True, text=True)
     print((r.stdout + r.stderr)[-4000:])
     if r.returncode == 0:
         print('linked %s: %.0f MB in %.0fs' % (dll, os.path.getsize(dll) / 1048576.0, time.time() - t0))
@@ -109,15 +146,18 @@ def compile_host(job):
 def cmd_link():
     if build_game_dll():
         return 1
-    exe = os.environ.get('RECOMP_EXE', 'ssbu_native.exe')      # parallel work: one exe name per worker
+    if LINUX and build_glslang_shim():
+        return 1
+    exe = os.environ.get('RECOMP_EXE', 'ssbu_native' if LINUX else 'ssbu_native.exe')      # parallel work: one exe name per worker
     out = os.path.join(HERE, exe)
     objdir = os.path.join(HERE, 'obj_host', os.path.splitext(exe)[0])
     os.makedirs(objdir, exist_ok=True)
     t0 = time.time()
-    newest_dep = max([os.path.getmtime(os.path.join(HERE, h)) for h in os.listdir(HERE) if h.endswith('.h')] + [os.path.getmtime(os.path.join(HERE, 'build.py'))])
+    newest_dep = max([os.path.getmtime(os.path.join(HERE, h)) for h in os.listdir(HERE) if h.endswith('.h')] + [os.path.getmtime(os.path.join(HERE, 'build.py'))]
+                     + ([os.path.getmtime(os.path.join(HERE, 'linux', h)) for h in os.listdir(os.path.join(HERE, 'linux')) if h.endswith('.h')] if LINUX else []))
     objs, jobs = [], []
     for n in HOST_SOURCES + ['gamedll.c']:
-        src, obj = os.path.join(HERE, n), os.path.join(objdir, n[:-2] + '.obj')
+        src, obj = os.path.join(HERE, n), os.path.join(objdir, n[:-2].replace('/', '_') + '.obj')
         objs.append(obj)
         if not os.path.exists(obj) or os.path.getmtime(obj) < max(os.path.getmtime(src), newest_dep):
             jobs.append((src, obj))
@@ -129,8 +169,14 @@ def cmd_link():
                 print('FAILED %s\n%s' % (os.path.basename(src), err))
     if failed:
         return 1
-    r = subprocess.run([CLANG] + objs + [os.path.join(HERE, GAME_DLL[:-4] + '.lib'), os.path.join(SDL_DIR, 'SDL3.lib')] + LIBS + ['-o', out], capture_output=True, text=True)
-    if r.returncode == 0:
+    if LINUX:
+        # the game library by path (its soname is its file name); $ORIGIN so the exe finds it, the module libraries and
+        # libssbu_glslang.so in its own folder
+        r = subprocess.run([CLANG] + objs + [os.path.join(HERE, GAME_DLL), '-o', out, '-fuse-ld=lld', '-Wl,-rpath,$ORIGIN', '-Wl,--export-dynamic', '-Wl,--no-dependent-libraries']
+                           + pkg_config('--libs') + ['-lm', '-ldl', '-lpthread'], capture_output=True, text=True)
+    else:
+        r = subprocess.run([CLANG] + objs + [os.path.join(HERE, GAME_DLL[:-4] + '.lib'), os.path.join(SDL_DIR, 'SDL3.lib')] + LIBS + ['-o', out], capture_output=True, text=True)
+    if r.returncode == 0 and not LINUX:
         import shutil
         shutil.copy2(os.path.join(SDL_DIR, 'SDL3.dll'), os.path.join(HERE, 'SDL3.dll'))
     print((r.stdout + r.stderr)[-4000:])                 # link.exe reports its errors on stdout

@@ -47,7 +47,7 @@ def main():
     a_end = 0x60 + nk * 0x38
     if not 0x5e <= nk <= 0x72 or nk % 2:
         sys.exit('NK must be even and 0x5e..0x72 (array A may not reach the members at +0x1958; the constructor builds two rows per turn)')
-    img = open(os.path.join(STUDY, '..', 'binaries', '13.0.4', 'main.elf'), 'rb').read()
+    img = open(os.path.join(STUDY, '..', 'binaries', 'game', 'main.elf'), 'rb').read()
     W = np.frombuffer(img, dtype='<u4', count=TEXT // 4, offset=FILE_OFF)
     starts = sorted(int(m, 16) for m in re.findall(r'void f_([0-9a-f]+)\(', open(os.path.join(STUDY, 'gen_eh_o2', 'funcs.h')).read()))
     md = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM)

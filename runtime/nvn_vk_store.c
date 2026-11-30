@@ -16,10 +16,11 @@
  * stack per helper thread.
  * While a build is under way the folder holds "store_building.txt"; a start that finds it builds again. */
 #include "hostrt.h"
+#include "game_addr.h"
 
 #define VKS_DCTX_SIZE 0x271f0u
-#define VKS_ZSTD_DECOMPRESS 0x71039a4040ULL
-#define VKS_ZSTD_FREE 0x71039a3e70ULL
+#define VKS_ZSTD_DECOMPRESS GA(0x71039a4040ULL)
+#define VKS_ZSTD_FREE GA(0x71039a3e70ULL)
 #define VKS_SLICE (64ull << 20)
 #define VKS_ROOM 0x40000ull
 
@@ -246,7 +247,7 @@ static int vks_build(const char *dir) {
     {   /* the containers built into the game's EXECUTABLE ("TextureShader", "IconShader", "ui2d_BuildinShader_Nvn_Binary",
          * "font_BuildinShader_Nvn_Binary": 4 in 13.0.4, two of them in its data segment, where the game changes them in place
          * when it starts): read from the file the runtime was started with, not from memory */
-        const char *elf = __argc > 1 && __argv && __argv[1] && __argv[1][0] != '-' ? __argv[1] : "..\\binaries\\13.0.4\\main.elf";
+        const char *elf = __argc > 1 && __argv && __argv[1] && __argv[1][0] != '-' ? __argv[1] : "../binaries/game/main.elf";
         FILE *ef = fopen(elf, "rb");
         LONG before = VKS.ncont;
         if (ef) {

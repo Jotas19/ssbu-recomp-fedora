@@ -68,16 +68,55 @@
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#ifdef __linux__
+/* Linux: the source reader is FFmpeg (linux/ff_reader.c). The few Media Foundation names this file uses outside
+ * ext_open_bytes / ext_select are mapped onto it: a "sample" is a decoded FfSample (tightly packed NV12 or PCM16) */
+#include "ff_reader.h"
+typedef FfSample IMFSample;
+typedef FfSample IMFMediaBuffer;
+typedef FfReader IMFSourceReader;
+typedef void IMFByteStream;
+typedef void IMF2DBuffer;
+typedef struct { int vt; LARGE_INTEGER hVal; } PROPVARIANT;
+#define VT_I8 20
+#define E_NOINTERFACE ((HRESULT)0x80004002)
+static const GUID GUID_NULL, IID_IMF2DBuffer;
+#define PropVariantInit(v) memset((v), 0, sizeof *(v))
+#define MF_SOURCE_READERF_ERROR 0x1u
+#define MF_SOURCE_READERF_ENDOFSTREAM 0x2u
+#define IMFSample_Release(x) ffr_sample_free(x)
+#define IMFSourceReader_Release(x) ffr_close(x)
+#define IMFByteStream_Release(x) ((void)(x))
+#define IMFSample_ConvertToContiguousBuffer(x, out) (*(out) = (x), S_OK)
+#define IMFMediaBuffer_Lock(b_, p_, max_, n_) (*(p_) = (b_)->data, *(n_) = (DWORD)(b_)->len, S_OK)
+#define IMFMediaBuffer_Unlock(b) ((void)(b))
+#define IMFMediaBuffer_Release(b) ((void)(b))
+#define IMFMediaBuffer_QueryInterface(b, iid, out) ((void)(b), (void)(iid), *(out) = NULL, E_NOINTERFACE)
+#define IMF2DBuffer_Lock2D(b, scan, pitch) ((void)(b), E_FAIL)
+#define IMF2DBuffer_Unlock2D(b) ((void)(b))
+#define IMF2DBuffer_Release(b) ((void)(b))
+static HRESULT IMFSourceReader_ReadSample(FfReader *r, DWORD i, DWORD control, DWORD *index, DWORD *flags, LONGLONG *ts, FfSample **out) {
+    (void)control;
+    int64_t t = 0;
+    int k = ffr_read(r, (int)i, out, &t);
+    *index = i; *ts = t;
+    *flags = k == 1 ? MF_SOURCE_READERF_ENDOFSTREAM : k < 0 ? MF_SOURCE_READERF_ERROR : 0;
+    return k < 0 ? E_FAIL : S_OK;
+}
+#define IMFSourceReader_SetCurrentPosition(r, guid, var) (ffr_seek((r), (var)->hVal.QuadPart) ? E_FAIL : S_OK)
+#else
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <mferror.h>
 #include <shlwapi.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "runtime.h"
 #include "hostrt.h"
+#include "game_addr.h"
 
 void input_mark(const char *what);                       /* nnhid.c: anchor for scripted input */
 
@@ -100,7 +139,7 @@ void os_signal_event(uint64_t key);                   /* os_threads.c */
 #define FLAG_EOS 4
 #define MAX_TRACKS 8
 #define SLOT_BYTES 64
-#define GAME_FREE 0x710392e590ULL                     /* the game's free, as in libcxx.c */
+#define GAME_FREE GA(0x710392e590ULL)                     /* the game's free, as in libcxx.c */
 #define TOKEN_MAGIC 0x4d4f564945544f4bULL             /* "MOVIETOK" */
 
 /* ---------------------------------------------------------------- small helpers */
@@ -111,11 +150,15 @@ static volatile LONG g_mf_started;
 static __declspec(thread) int t_com_init;
 
 static void com_init(void) {
+#ifdef __linux__
+    (void)t_com_init; (void)g_mf_started;
+#else
     if (!t_com_init) { CoInitializeEx(NULL, COINIT_MULTITHREADED); t_com_init = 1; }
     if (!g_mf_started && InterlockedCompareExchange(&g_mf_started, 1, 0) == 0) {
         HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_FULL);
         printf("movie: MFStartup %08lx\n", hr);
     }
+#endif
 }
 
 /* Call a guest function with up to five arguments; the caller's registers are preserved. */
@@ -389,6 +432,51 @@ static void release_ahead(Ext *e, int track) {        /* track < 0: all */
     }
 }
 
+#ifdef __linux__
+static int ext_open_bytes(Ext *e, unsigned char *data, size_t size) {
+    char err[96] = "";
+    const char *ext = strrchr(e->path, '.');
+    char name[64];
+    snprintf(name, sizeof name, "movie%s", ext ? ext : ".webm");
+    e->rd = ffr_open(data, size, name, err, sizeof err);
+    if (!e->rd) { printf("movie: FFmpeg cannot open %s (%zu bytes): %s\n", e->path, size, err); return 0; }
+    e->duration_us = ffr_duration_us(e->rd);
+    e->ntracks = ffr_track_count(e->rd);
+    for (int i = 0; i < e->ntracks; i++) {
+        FfTrackInfo ti;
+        Track *tr = &e->tr[i];
+        ffr_track_info(e->rd, i, &ti);
+        memset(tr, 0, sizeof *tr);
+        tr->kind = ti.kind; tr->w = ti.w; tr->h = ti.h; tr->rate = ti.rate; tr->ch = ti.ch; tr->fps = ti.fps;
+        snprintf(tr->mime, sizeof tr->mime, "%s", ti.mime);
+    }
+    printf("movie: opened %s: %zu bytes, %.1f s, %d tracks:", e->path, size, e->duration_us / 1e6, e->ntracks);
+    for (int i = 0; i < e->ntracks; i++) {
+        Track *tr = &e->tr[i];
+        if (tr->kind == 0) printf("  [%d] %s %dx%d %.2f fps", i, tr->mime, tr->w, tr->h, tr->fps);
+        else if (tr->kind == 1) printf("  [%d] %s %d Hz %d ch", i, tr->mime, tr->rate, tr->ch);
+        else printf("  [%d] %s", i, tr->mime);
+    }
+    printf("\n");
+    return 1;
+}
+static int ext_select(Ext *e, int i, int on) {
+    if (!e->rd || i < 0 || i >= e->ntracks) return ST_INVALID;
+    Track *tr = &e->tr[i];
+    int r = ffr_select(e->rd, i, on);
+    if (on && r) {
+        printf("movie: track %d (%s): FFmpeg has no decoder for it; track left unselected\n", i, tr->mime);
+        ffr_select(e->rd, i, 0);
+        return ST_UNSUPPORTED;
+    }
+    if (e->have_pending && e->pend_track == i) release_pending(e);
+    release_ahead(e, i);
+    tr->selected = on && !r;
+    tr->eos = 0;
+    printf("movie: %s track %d (%s)%s\n", on ? "selected" : "unselected", i, tr->mime, r ? " FAILED" : "");
+    return r ? ST_FAILED : ST_OK;
+}
+#else
 static int ext_open_bytes(Ext *e, unsigned char *data, size_t size) {
     com_init();
     HRESULT hr;
@@ -505,6 +593,7 @@ static int ext_select(Ext *e, int i, int on) {
     printf("movie: %s track %d (%s)%s\n", on ? "selected" : "unselected", i, tr->mime, SUCCEEDED(hr) ? "" : " FAILED");
     return SUCCEEDED(hr) ? ST_OK : ST_FAILED;
 }
+#endif
 
 /* The current sample of the extractor, as NuMediaExtractor defines it: the one with the SMALLEST TIMESTAMP among the
  * next samples of the selected tracks (file order). Each selected track is read ahead by one decoded sample with its
@@ -1011,7 +1100,7 @@ static void dec_SendInputBufferForDecode(Ctx *c) {    /* (int index, int offset,
         /* SSBU_MOVIE_TEST_RESYNC=<flag>,<n>: at the n-th video sample raise the game's own "re-synchronise movies" request
          * (byte 0x7107446040, set by its system-notification handler f_7103741700: 8 = operation mode changed, 4 / 2 = the
          * two halves of a focus change); the movie manager [game 0x71036e3984] then pauses, seeks and resumes the player. */
-        uint8_t *req = (uint8_t *)(uintptr_t)0x7107446040ULL;
+        uint8_t *req = (uint8_t *)(uintptr_t)GA(0x7107446040ULL);
         InterlockedOr8((char *)req, (char)g_test_resync_flag);
         printf("movie: TEST: resync request %d raised at video sample %d\n", g_test_resync_flag, g_test_resync_at);
     }

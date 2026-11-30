@@ -14,7 +14,7 @@ Inputs
   tools_audit/out/bind.tsv + <exe>.map   ground truth: which host function every import is bound to after
                         ALL registrations ran (later tables replace earlier ones, fill tables only fill), and
                         whether its machine code is a do-nothing body (hostrt.c audit_trivial)
-  ../binaries/13.0.4/sdk.elf   the real function of the same name: bare `ret`, constant, leaf, or real work
+  ../binaries/game/sdk.elf   the real function of the same name: bare `ret`, constant, leaf, or real work
   tools_audit/classification.tsv   hand classification with the proof (selector, class, evidence, action, status)
   tools_audit/manual_items.tsv     items that are not imports (runtime core, services, media, ...)
 Classes: REAL, LIFTED, CORRECT-BY-SEMANTICS (CBS), EXTERNAL (the answer belongs to a system module that is not in the dump:
@@ -120,7 +120,7 @@ def rebind():
     print(r.stdout[-600:], r.stderr[-600:])
     env = dict(os.environ, SSBU_AUDIT_DUMP=os.path.join(OUT, 'bind.tsv'), SSBU_TRACE=os.path.join(OUT, 'trace_bind.txt'))
     env.pop('SSBU_STRICT', None)
-    subprocess.run([os.path.join(HERE, EXE + '_map.exe'), os.path.join(HERE, '..', 'binaries', '13.0.4', 'main.elf'), '5'], env=env, cwd=HERE,
+    subprocess.run([os.path.join(HERE, EXE + '_map.exe'), os.path.join(HERE, '..', 'binaries', 'game', 'main.elf'), '5'], env=env, cwd=HERE,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -128,7 +128,7 @@ def rebind():
 class Sdk:
     def __init__(self):
         self.syms, self.by_addr, self.d, self.md = {}, {}, None, None
-        path = os.path.join(HERE, '..', 'binaries', '13.0.4', 'sdk.elf')
+        path = os.path.join(HERE, '..', 'binaries', 'game', 'sdk.elf')
         if not os.path.exists(path): return
         try:
             from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM

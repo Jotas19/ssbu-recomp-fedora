@@ -187,6 +187,45 @@ typedef struct {
     wchar_t text[SWKBD_MAX_CHARS + 2];
 } KbdDialog;
 
+#ifdef __linux__
+/* Linux: the text dialog is zenity (GNOME's dialog tool; SSBU_SWKBD_DIALOG=<program> for another with zenity's options),
+ * run with the window texts as arguments; OK = exit status 0 with the text on its standard output. A text shorter than
+ * the minimum asks again. Without the program the keyboard answers "cancelled", as when the dialog cannot be created. */
+static void shell_quote(char *out, size_t n, const wchar_t *w) {
+    char u[SWKBD_MAX_CHARS * 4 + 8];
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, u, (int)sizeof u, NULL, NULL);
+    size_t k = 0;
+    if (k + 1 < n) out[k++] = '\'';
+    for (const char *p = u; *p && k + 5 < n; p++) { if (*p == '\'') { memcpy(out + k, "'\\''", 4); k += 4; } else out[k++] = *p; }
+    if (k + 1 < n) out[k++] = '\'';
+    out[k] = 0;
+}
+static int kbd_run_dialog(KbdDialog *k) {
+    const char *prog = getenv("SSBU_SWKBD_DIALOG");
+    wchar_t info[600];
+    char qinfo[2600], qinit[2100], cmd[5200];
+    _snwprintf(info, 599, L"%ls%ls%ls%ls%ls", k->header, k->header[0] && k->sub[0] ? L"\n" : L"", k->sub, (k->header[0] || k->sub[0]) && k->guide[0] ? L"\n" : L"", k->guide);
+    info[599] = 0;
+    shell_quote(qinfo, sizeof qinfo, info[0] ? info : L"Enter text");
+    shell_quote(qinit, sizeof qinit, k->initial);
+    for (;;) {
+        snprintf(cmd, sizeof cmd, "%s --entry --title='Software keyboard (SSBU native)' --text=%s --entry-text=%s%s 2>/dev/null", prog && *prog ? prog : "zenity", qinfo, qinit,
+                 k->password ? " --hide-text" : "");
+        FILE *p = popen(cmd, "r");
+        if (!p) { printf("nn::swkbd: the text dialog (%s) could not be started; answered as cancelled\n", prog && *prog ? prog : "zenity"); return 0; }
+        char line[SWKBD_MAX_CHARS * 4 + 8] = "";
+        if (!fgets(line, sizeof line, p)) line[0] = 0;
+        int status = pclose(p);
+        if (status != 0) return 0;                                  /* Cancel, closed, or no zenity (127) */
+        size_t n = strlen(line);
+        while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
+        MultiByteToWideChar(CP_UTF8, 0, line, -1, k->text, SWKBD_MAX_CHARS + 1);
+        k->text[SWKBD_MAX_CHARS] = 0;
+        if ((int)wcslen(k->text) > k->max_len && k->max_len > 0) k->text[k->max_len] = 0;
+        if ((int)wcslen(k->text) >= k->min_len) return 1;
+    }
+}
+#else
 #define IDC_EDIT 1001
 #define IDC_INFO 1002
 static INT_PTR CALLBACK kbd_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
@@ -250,6 +289,7 @@ static int kbd_run_dialog(KbdDialog *k) {
     if (r == -1) { printf("nn::swkbd: the text dialog could not be created (error %lu); answered as cancelled\n", GetLastError()); return 0; }
     return (int)r;
 }
+#endif
 static void copy_w(wchar_t *dst, uint64_t src, int max) {
     int i = 0;
     for (; i < max; i++) { uint16_t ch = rd16(src + (uint64_t)i * 2); if (!ch) break; dst[i] = ch; }
@@ -445,6 +485,7 @@ static ImportFn h(const char *name) {
     return f;
 }
 static int guard_ok(const uint8_t *p, size_t from, size_t to, uint8_t v) { for (size_t i = from; i < to; i++) if (p[i] != v) return 0; return 1; }
+#ifndef __linux__
 static volatile int g_kbd_test_initial_seen;
 static DWORD WINAPI kbd_test_driver(LPVOID arg) {
     (void)arg;
@@ -465,6 +506,7 @@ static DWORD WINAPI kbd_test_driver(LPVOID arg) {
     }
     return 0;
 }
+#endif
 int nnapplet_selftest(Ctx *c) {
     int bad = 0, ok;
     uint8_t *buf = malloc(0x8000), *buf2 = malloc(0x8000);
@@ -532,6 +574,9 @@ int nnapplet_selftest(Ctx *c) {
     ok = ok && c->x[0] == SWKBD_RESULT_CANCELED;
     /* the real dialog: a helper thread types into it and presses OK, then a second run is cancelled */
     _putenv("SSBU_SWKBD=dialog");
+#ifdef __linux__
+    printf("  swkbd: the Linux text dialog is zenity (interactive): not part of the self-test\n");
+#else
     HANDLE helper = CreateThread(NULL, 0, kbd_test_driver, NULL, 0, NULL);
     memset(text, 0xee, string_size + 16);
     c->x[0] = P(string); c->x[1] = P(buf); swkbd_ShowKeyboard(c);
@@ -542,6 +587,7 @@ int nnapplet_selftest(Ctx *c) {
     CloseHandle(helper);
     printf("  swkbd: Win32 dialog shows the initial text \"Mario\", returns typed text \"Z\" + U+30BC on OK and 0x29f on Cancel: %s\n", dialog_ok ? "ok" : "FAILED");
     bad += !dialog_ok;
+#endif
     _putenv("SSBU_SWKBD=");
     printf("  swkbd: sizes work 0x%llx string 0x%llx; SetInitialText in the work buffer; scripted answer \"Kirby\" (UTF-16) and cancel (0x29f): %s\n",
            (unsigned long long)work_size, (unsigned long long)string_size, ok ? "ok" : "FAILED");

@@ -135,6 +135,9 @@ static int tz_validate(const TzRule *r) {                                   /* s
 }
 
 static int winzone_load(const wchar_t *key, WinZone *z) {
+#ifdef __linux__
+    (void)key; memset(z, 0, sizeof *z); return -1;      /* no registry: the rule comes from the C library (linux_rule_build) */
+#else
     wchar_t path[256];
     DWORD size = sizeof z->base, type = 0, v = 0;
     memset(z, 0, sizeof *z);
@@ -155,6 +158,7 @@ static int winzone_load(const wchar_t *key, WinZone *z) {
         z->have[y - z->first] = SHGetValueW(HKEY_LOCAL_MACHINE, path, name, &type, &z->dyn[y - z->first], &size) == ERROR_SUCCESS && size == sizeof z->base;
     }
     return 0;
+#endif
 }
 static const RegTzi *winzone_year(const WinZone *z, int year) {             /* a year outside the entries uses the nearest one */
     if (!z->first) return &z->base;
@@ -198,7 +202,11 @@ static void tzrule_at(TzRule *r, int64_t at, int type, int *cur) {
  * and offset. Returns 0 when the file was found and read. */
 static uint32_t be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
 static int tzdb_load(const char *iana, TzRule *r, char *std_name, int32_t *std_off, char *dst_name, int32_t *dst_off) {
+#ifdef __linux__
+    const char *dirs[3] = {getenv("SSBU_TZDIR"), "..\\sysdata\\zoneinfo", "/usr/share/zoneinfo"};
+#else
     const char *dirs[3] = {getenv("SSBU_TZDIR"), "..\\sysdata\\zoneinfo", "C:\\msys64\\usr\\share\\zoneinfo"};
+#endif
     std_name[0] = dst_name[0] = 0;
     if (!iana || !iana[0] || strstr(iana, "..") || strchr(iana, ':') || iana[0] == '/' || iana[0] == '\\') return -1;
     for (int k = 0; k < 3; k++) {
@@ -339,10 +347,45 @@ static void tzrule_build(TzRule *r, const WinZone *z, const char *iana, int fixe
     ReleaseSRWLockExclusive(&lock);
 }
 static void location_name(char out[0x24]);
+#ifdef __linux__
+/* Linux: the zone of the C library (TZ, else /etc/localtime), sampled: every 6 hours of 1901..2037 the offset and the
+ * daylight flag; at a change, the exact second by bisection. That is the zone's history and its future rule (the C
+ * library applies the TZif footer), with the zone's own abbreviations (tm_zone). */
+static void linux_rule_build(TzRule *r) {
+    memset(r, 0, sizeof *r);
+    tzset();
+    int cur = -1;
+    struct tm lt;
+    int64_t from = -2177452800LL, to = 2145916800LL;                        /* 1901-01-01 .. 2038-01-01 */
+    for (int64_t t = from; t < to; t += 6 * 3600) {
+        time_t tt = (time_t)t;
+        if (!localtime_r(&tt, &lt)) continue;
+        int type = tzrule_type(r, (int32_t)lt.tm_gmtoff, lt.tm_isdst > 0);
+        if (r->ttis[type].desigidx == 0 && lt.tm_zone) r->ttis[type].desigidx = tzrule_name(r, lt.tm_zone);
+        if (cur < 0) { r->defaulttype = cur = type; continue; }
+        if (type == cur) continue;
+        int64_t lo = t - 6 * 3600, hi = t;                                  /* lo has cur, hi has type */
+        while (hi - lo > 1) {
+            int64_t mid = lo + (hi - lo) / 2; time_t mt = (time_t)mid; struct tm m;
+            localtime_r(&mt, &m);
+            if (m.tm_gmtoff == r->ttis[cur].utoff && (m.tm_isdst > 0) == r->ttis[cur].isdst) lo = mid; else hi = mid;
+        }
+        tzrule_at(r, hi, type, &cur);
+    }
+}
+#endif
 static TzRule *my_rule(void) {                                              /* the rule of the Windows time zone, built once */
     static TzRule rule;
     static volatile LONG ready;
     if (InterlockedCompareExchange(&ready, 1, 0) == 0) {
+#ifdef __linux__
+        linux_rule_build(&rule);
+        ready = 2;
+    }
+    while (ready != 2) SwitchToThread();
+    return &rule;
+    if (0) {
+#endif
         DYNAMIC_TIME_ZONE_INFORMATION d;
         static WinZone z;
         char iana[0x24];
@@ -364,6 +407,26 @@ static int tzrule_for_location(TzRule *out, const char *iana) {            /* Lo
     char mine[0x24];
     location_name(mine);
     if (!strcmp(mine, iana)) { memcpy(out, my_rule(), sizeof *out); return 0; }
+#ifdef __linux__
+    {   /* Linux: the C library's view of that zone (TZ set for the moment of the build, under a lock); a name without a
+         * file in the tz database is "not found", as on the console */
+        static SRWLOCK lk = SRWLOCK_INIT;
+        char path[256], *old = NULL;
+        struct stat st;
+        if (!iana[0] || strstr(iana, "..") || iana[0] == '/') return -1;
+        snprintf(path, sizeof path, "/usr/share/zoneinfo/%s", iana);
+        if (win_stat(path, &st) || !S_ISREG(st.st_mode)) return -1;
+        AcquireSRWLockExclusive(&lk);
+        if (getenv("TZ")) old = strdup(getenv("TZ"));
+        snprintf(path, sizeof path, ":%s", iana);
+        setenv("TZ", path, 1);
+        linux_rule_build(out);
+        if (old) { setenv("TZ", old, 1); free(old); } else unsetenv("TZ");
+        tzset();
+        ReleaseSRWLockExclusive(&lk);
+        return 0;
+    }
+#endif
     HMODULE icu = LoadLibraryA("icu.dll");
     typedef int (__cdecl *ToWin)(const unsigned short *, int, unsigned short *, int, int *);
     ToWin to_win = icu ? (ToWin)GetProcAddress(icu, "ucal_getWindowsTimeZoneID") : NULL;
@@ -508,6 +571,21 @@ static void location_name(char out[0x24]) {
     static volatile LONG ready;
     if (InterlockedCompareExchange(&ready, 1, 0) == 0) {
         strcpy(name, "UTC");
+#ifdef __linux__
+        {   /* TZ=":Area/City" or "Area/City", else the target of /etc/localtime (.../zoneinfo/Area/City) */
+            const char *tz = getenv("TZ");
+            char link[512] = "";
+            if (tz && *tz == ':') tz++;
+            if (tz && *tz && strchr(tz, '/') && tz[0] != '/') snprintf(link, sizeof link, "%s", tz);
+            else { ssize_t k = readlink("/etc/localtime", link, sizeof link - 1); link[k > 0 ? k : 0] = 0; }
+            const char *z = strstr(link, "zoneinfo/");
+            z = z ? z + 9 : (strchr(link, '/') && link[0] != '/' ? link : NULL);
+            if (z && strlen(z) < 0x24) strcpy(name, z);
+        }
+        ready = 2;
+    }
+    if (0) {
+#endif
         HMODULE icu = LoadLibraryA("icu.dll");
         typedef int (__cdecl *GetTz)(unsigned short *, int, int *);
         GetTz get = icu ? (GetTz)GetProcAddress(icu, "ucal_getDefaultTimeZone") : NULL;
@@ -523,10 +601,14 @@ static void location_name(char out[0x24]) {
     strcpy(out, name);
 }
 static int auto_correction(void) {
+#ifdef __linux__
+    return 1;                                            /* the system clock is kept by NTP (chronyd / systemd-timesyncd) */
+#else
     char type[32] = "";
     DWORD size = sizeof type;
     if (SHGetValueA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters", "Type", NULL, type, &size) != ERROR_SUCCESS) return 1;
     return _stricmp(type, "NoSync") != 0;
+#endif
 }
 static void time_ToCalendarTime(Ctx *c);
 static void time_Snapshot_create(Ctx *c) {                /* (ClockSnapshot *out) */
@@ -606,8 +688,14 @@ int nntime_selftest(Ctx *c) {
     GetSystemTime(&st);
     int this_year = st.wYear;
     int64_t y0 = days_from_civil(this_year, 1, 1) * 86400, y1 = days_from_civil(this_year + 1, 1, 1) * 86400;
+#ifdef __linux__
+    (void)to_local; (void)enum_tz; (void)y1;
+    printf("  time zone: Linux: the rule comes from the C library's zone (no Windows zones to compare)\n");
+    for (DWORD i = 0; 0; i++) {
+#else
     if (!to_local || !enum_tz) { printf("  time zone: Windows conversion functions not found\n"); return 1; }
     for (DWORD i = 0; ; i++) {
+#endif
         DYNAMIC_TIME_ZONE_INFORMATION d;
         long long dn = 0, dother = 0;
         int64_t first_bad = 0;

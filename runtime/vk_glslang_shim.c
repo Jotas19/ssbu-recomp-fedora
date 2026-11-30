@@ -15,8 +15,16 @@
 #include <glslang/Include/glslang_c_interface.h>
 #include <glslang/Public/resource_limits_c.h>
 
+#ifdef __linux__
+/* Linux: a shared object of its own too (libssbu_glslang.so), so no win_compat here: pthread_once */
+static pthread_once_t g_once_p = PTHREAD_ONCE_INIT;
+static int g_init_ok;
+static void init_once_p(void) { g_init_ok = glslang_initialize_process() != 0; }
+#define InitOnceExecuteOnce(o, f, a, c) (pthread_once(&g_once_p, init_once_p), g_init_ok)
+#else
 static INIT_ONCE g_once = INIT_ONCE_STATIC_INIT;
 static BOOL CALLBACK init_once(PINIT_ONCE once, PVOID arg, PVOID *ctx) { (void)once; (void)arg; (void)ctx; return glslang_initialize_process() != 0; }
+#endif
 
 __declspec(dllexport) void ssbu_spirv_free(uint32_t *words) { free(words); }
 

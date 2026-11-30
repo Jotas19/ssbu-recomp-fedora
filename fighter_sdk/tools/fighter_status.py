@@ -873,7 +873,7 @@ def run_offline(mods, trace=False, skipfile=None):
         env['SSBU_FIGHTER_OFFLINE_SKIP'] = skipfile
     if trace:
         env['SSBU_FIGHTER_OFFLINE_TRACE'] = '1'
-    p = subprocess.Popen([os.path.join(STUDY, EXE), os.path.join('..', 'binaries', '13.0.4', 'main.elf'), '900'], cwd=STUDY, env=env,
+    p = subprocess.Popen([os.path.join(STUDY, EXE), os.path.join('..', 'binaries', 'game', 'main.elf'), '900'], cwd=STUDY, env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         out, _ = p.communicate(timeout=1500)

@@ -29,7 +29,7 @@ def run(exe, seconds, frames_dir, log_path):
     env['SSBU_USERDATA'] = user
     t0 = time.time()
     with open(log_path, 'wb') as log:
-        p = subprocess.Popen([os.path.join(refcfg.STUDY, exe), '../binaries/13.0.4/main.elf', str(seconds)], cwd=refcfg.STUDY, env=env,
+        p = subprocess.Popen([os.path.join(refcfg.STUDY, exe), '../binaries/game/main.elf', str(seconds)], cwd=refcfg.STUDY, env=env,
                              stdout=log, stderr=subprocess.STDOUT)
         # the time limit is only an upper bound (the machine may be busy: 4..60 fps seen); stop as soon as the log
         # shows BURST_SHOTS frames saved after the start press

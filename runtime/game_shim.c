@@ -5,6 +5,9 @@
  * import from the exe, so the six host functions the lifted code calls are forwarded through
  * pointers the exe hands over once at start-up (gamedll.c). */
 #include "runtime.h"
+#ifndef _WIN32
+#define __declspec(x) __attribute__((visibility("default")))      /* Linux: an ELF shared object exports by visibility */
+#endif
 
 typedef struct {
     void (*call_indirect)(Ctx *, uint64_t);
