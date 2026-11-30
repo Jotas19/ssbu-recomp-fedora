@@ -36,11 +36,13 @@ jobs:
       - name: Tools (the installer's own pinned downloads, SHA-256 checked)
         run: |
           python -m pip install --quiet Pillow capstone unicorn numpy lz4 zstandard pycryptodome
-          python -c "import sys; sys.path.insert(0, 'scripts'); import install, fetch_media; [install.fetch(n) for n in ('llvm', 'sdl3', 'vulkan-headers', 'glslang', 'imgui')]; install.fetch_suyu(); p = fetch_media.fetch_opus(install.DEPS); assert p, 'libopus'; print('opus', p)"
+          python -c "import sys; sys.path.insert(0, 'scripts'); import install, fetch_media; [install.fetch(n) for n in ('llvm', 'sdl3', 'vulkan-headers', 'glslang', 'imgui')]; install.fetch_suyu(); p = fetch_media.fetch_opus(install.DEPS); assert p, 'libopus'; print('opus', p); f = fetch_media.fetch_ffmpeg(install.DEPS); assert f, 'ffmpeg'; print('ffmpeg', f)"
+          if ($LASTEXITCODE) { exit 1 }
 
       - name: Build and audit the package (scripts/make_release.py)
         run: |
           python scripts/make_release.py --llvm deps/llvm --sdl3 deps/SDL3 --vulkan-headers deps/Vulkan-Headers --glslang deps/glslang --suyu deps/suyu --imgui deps/imgui --opus deps/opus/libopus-0.dll
+          if ($LASTEXITCODE) { exit 1 }
           Get-ChildItem dist
 
       - name: Publish the Release and pin it in the installer
