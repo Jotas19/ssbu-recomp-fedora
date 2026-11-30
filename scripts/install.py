@@ -107,7 +107,8 @@ TOOLS = {   # checked 2026-10-19: SDL3 and glslang equal GitHub's own asset dige
 # (None, None) until the maintainer has uploaded the package made from this commit and written its hash here; the
 # download is refused when the hash does not match, and setup.py uses the package only with the tree it was built from.
 # Fork: upstream's package (runtime-6de107d) is built from a runtime without 13.0.2 and is refused against this tree,
-# so it is not downloaded: everything is built here (MSVC Build Tools) until this fork publishes its own package.
+# so it is not used. .github/workflows/windows-runtime.yml builds THIS fork's package on GitHub and pins it here by itself
+# (commit "Installer: prebuilt runtime <commit>"); until then everything is built here (MSVC Build Tools).
 RUNTIME_RELEASE = (None, None)
 
 SETUP_STEPS = ['deps', 'stage', 'convert', 'modules', 'tables', 'lift', 'sdk', 'compile', 'nro', 'link', 'check']

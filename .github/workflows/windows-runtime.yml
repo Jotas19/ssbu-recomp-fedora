@@ -1,0 +1,76 @@
+# Fork: the prebuilt Windows runtime (BUILDING.md "With the prebuilt runtime"): ssbu_native.exe, SDL3.dll, ssbu_glslang.dll,
+# opus.dll and their licences, built from THIS fork's runtime sources on a GitHub Windows runner (MSVC + Windows SDK).
+# Only the project's own code: no dump, no game file is ever on the runner, and scripts/make_release.py audits the package
+# (only the listed files, the linker map names only the runtime's own objects, no path of the PC) before the zip is written.
+# The zip goes to a GitHub Release "runtime-<commit>", and scripts/install.py's RUNTIME_RELEASE is pinned to it (URL +
+# SHA-256) in a follow-up commit, so the installer of a friend's PC downloads it and needs no MSVC Build Tools.
+name: Windows runtime (prebuilt)
+
+on:
+  push:
+    branches: [fedora-1302]
+    paths: ['runtime/**', 'fighter_sdk/**', 'tools/lifter/**', 'tools/nro/**', 'tools/audit/**', 'scripts/setup.py',
+            'scripts/make_release.py', '.github/workflows/windows-runtime.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-runtime
+  cancel-in-progress: false
+
+jobs:
+  runtime:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Tools (the installer's own pinned downloads, SHA-256 checked)
+        run: |
+          python -m pip install --quiet Pillow capstone unicorn numpy lz4 zstandard pycryptodome
+          python -c "import sys; sys.path.insert(0, 'scripts'); import install, fetch_media; [install.fetch(n) for n in ('llvm', 'sdl3', 'vulkan-headers', 'glslang', 'imgui')]; install.fetch_suyu(); p = fetch_media.fetch_opus(install.DEPS); assert p, 'libopus'; print('opus', p)"
+
+      - name: Build and audit the package (scripts/make_release.py)
+        run: |
+          python scripts/make_release.py --llvm deps/llvm --sdl3 deps/SDL3 --vulkan-headers deps/Vulkan-Headers --glslang deps/glslang --suyu deps/suyu --imgui deps/imgui --opus deps/opus/libopus-0.dll
+          Get-ChildItem dist
+
+      - name: Publish the Release and pin it in the installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          ZIP=$(ls dist/ssbu-runtime-*.zip | head -1)
+          SHA=$(sha256sum "$ZIP" | cut -d' ' -f1)
+          SHORT=${GITHUB_SHA::7}
+          TAG=runtime-$SHORT
+          NAME=$(basename "$ZIP")
+          gh release create "$TAG" "$ZIP" --target "$GITHUB_SHA" --title "Prebuilt runtime $SHORT" \
+            --notes "Runtime de Windows precompilado del commit $SHORT (solo código del proyecto: nada del juego). El instalador lo descarga solo. SHA-256: $SHA"
+          URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$NAME"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3; do
+            git fetch -q origin fedora-1302 && git checkout -q -B pin origin/fedora-1302
+            python - "$URL" "$SHA" <<'EOF'
+          import re, sys
+          url, sha = sys.argv[1], sys.argv[2]
+          p = 'scripts/install.py'
+          s = open(p, encoding='utf-8', newline='').read()
+          s2, n = re.subn(r"RUNTIME_RELEASE = \([^)]*\)", "RUNTIME_RELEASE = ('%s',\n                   '%s')" % (url, sha), s, count=1)
+          assert n == 1, 'RUNTIME_RELEASE not found'
+          open(p, 'w', encoding='utf-8', newline='').write(s2)
+          EOF
+            git commit -q -am "Installer: prebuilt runtime $SHORT" && git push -q origin HEAD:fedora-1302 && exit 0
+            sleep 5
+          done
+          echo "could not push the pin"; exit 1
