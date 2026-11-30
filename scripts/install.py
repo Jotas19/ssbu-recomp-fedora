@@ -109,8 +109,8 @@ TOOLS = {   # checked 2026-10-19: SDL3 and glslang equal GitHub's own asset dige
 # Fork: upstream's package (runtime-6de107d) is built from a runtime without 13.0.2 and is refused against this tree,
 # so it is not used. .github/workflows/windows-runtime.yml builds THIS fork's package on GitHub and pins it here by itself
 # (commit "Installer: prebuilt runtime <commit>"); until then everything is built here (MSVC Build Tools).
-RUNTIME_RELEASE = ('https://github.com/Jotas19/ssbu-recomp-fedora/releases/download/runtime-08e6be1/ssbu-runtime-08e6be162c.zip',
-                   '6a71b06090dca057b0e7c65fce32771661506f21331114215264a85261baafeb')
+RUNTIME_RELEASE = ('https://github.com/Jotas19/ssbu-recomp-fedora/releases/download/runtime-a87457d/ssbu-runtime-a87457d617.zip',
+                   '63b14f417df70f63fc286b94b02004f2d345336028c71f938e8a626fce01033e')
 
 SETUP_STEPS = ['deps', 'stage', 'convert', 'modules', 'tables', 'lift', 'sdk', 'compile', 'nro', 'link', 'check']
 # expected seconds, measured 2026-10-19 on a PC with 12 jobs and 32 threads (compile and nro scale with 12 / jobs)
