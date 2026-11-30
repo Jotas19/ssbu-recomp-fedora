@@ -470,6 +470,21 @@ static void match_player_hook(Ctx *c, void *user) {
     (void)user;
     uint64_t st = c->x[0], rec = c->x[3]; int idx = (int)c->x[1];
     uint64_t was = rd64(st + 0x88); uint32_t type_was = rd32(st + 0x78);
+    {   /* COOP research (plan\COOP_CLASSIC_ONLINE.md, phase C0), SSBU_COOP_RESEARCH=1|2: which caller builds the records of a
+         * Classic Mode fight (versus returns to 0x710178f498, a Local Wireless waiting stage to 0x71017911dc), how many, and
+         * which are human / CPU. 2: the panel state and the match block's rule header too. Only reads. */
+        static int cr = -1;
+        if (cr < 0) cr = getenv("SSBU_COOP_RESEARCH") ? atoi(getenv("SSBU_COOP_RESEARCH")) : 0;
+        if (cr > 0) {
+            printf("coop research: record %d of set-up %ld: caller %llx (13.0.4: see GA), type %u (0 human 1 cpu 2 amiibo 3 none), ui_chara %016llx, "
+                   "colour %u, cpu level %u, controller slot %u; rule: kind %u stock %u items %u\n",
+                   idx, (long)g_dm_setups + (idx == 0), (unsigned long long)c->x[30], type_was, (unsigned long long)was, rd8(st + 0x90),
+                   rd32(st + 0x224), rd32(st + 0x210), rd8(st + 5), rd8(MELEE_INFO + 0x4c), rd32(MELEE_INFO + 0x54));
+            if (cr > 1) { char t[48]; snprintf(t, sizeof t, "coop research:   state %d", idx); hex_lines(t, st, 0x240);
+                          if (idx == 0) hex_lines("coop research:   rule", MELEE_INFO, 0x100); }
+            fflush(stdout);
+        }
+    }
     if (idx == 0) { g_hs_p1_ok = safe_read(st, g_hs_p1, sizeof g_hs_p1); InterlockedIncrement(&g_dm_setups); }
     if (idx == 0 && g_dm_list) {                          /* SSBU_DEBUG_MATCH_LIST: every new match set-up takes the next line (the last one stays) */
         char line[256];
@@ -698,7 +713,7 @@ void debug_mode_init(void) {
         g_p2none = e && atoi(e) > 0; g_autop2 = a && a[0] ? atoi(a) > 0 : g_hs_wanted;
         if (g_p2none || g_autop2) printf("debug match: hook on the select screen's table copy %llx: id %d (auto player 2 %s%s)\n", GA(0x710179e440ULL), hook_install(GA(0x710179e440ULL), panel_copy_hook, NULL, &g_orig_panel_copy),
                                          g_autop2 ? "on" : "off", g_p2none ? "; test: entry 1 copied as none" : ""); }
-    if (getenv("SSBU_DEBUG_MATCH") || g_dm_list || g_hs_wanted) {
+    if (getenv("SSBU_DEBUG_MATCH") || g_dm_list || g_hs_wanted || getenv("SSBU_COOP_RESEARCH")) {
         if (getenv("SSBU_DEBUG_MATCH")) parse_match(getenv("SSBU_DEBUG_MATCH"));
         printf("debug match: hook on the player record builder %llx: id %d\n", FN_PLAYER_RECORD, hook_install(FN_PLAYER_RECORD, match_player_hook, NULL, &g_orig_player_record));
         if (g_hs_wanted) printf("debug match: hook on the match controls set-up %llx: id %d (R3 lwr: Local Wireless room matches, each player's own controls)\n", (unsigned long long)GA(0x7101780440ULL), hook_install(GA(0x7101780440ULL), controls_fill_hook, NULL, &g_orig_controls_fill));

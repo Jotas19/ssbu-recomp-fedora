@@ -121,18 +121,121 @@ static const uint64_t g_code_13_0_5[][2] = {         /* 13.0.4 -> 13.0.5 offsets
     {0x39a4040, 0x39a45f0},     /* zstd: decompress stream (nvn_vk_store.c) */
     {0x39bfb30, 0x39c00e0}, /* raw copy of uncompressed files (loose_files.c) */
 };
+/* 13.0.2: text 0x39c7a90, read-only data at the same 0x39c8000 (0x140 bytes longer), data and bss one page later.
+ * Code entries found as for 13.0.5 (functions.csv sizes lined up with 13.0.2's .eh_frame_hdr) and checked against the
+ * 13.0.2 lift (tools/port/verify_13_0_2.py). */
+static const uint64_t g_code_13_0_2[][2] = {         /* 13.0.4 -> 13.0.2 offsets from GUEST_BASE, sorted by the first */
+    {0x382a0, 0x382a0}, /* FUN_71000382a0 (nvn_gl.c), 2,884 bytes in both */
+    {0x47d20, 0x47d20}, /* clock read return address (nnsdk.c, fixed seed) */
+    {0x81980, 0x81980}, /* allocation site, caller of a 1.4 MB block (rb_learned.c, the presentation pool) */
+    {0xa3fd8, 0xa3fd8}, /* allocation site, caller of an 8 MB block (rb_learned.c) */
+    {0x138534, 0x138534}, /* clock read return address (nnsdk.c, fixed seed) */
+    {0x2c55e0, 0x2c55e0}, /* nninitStartup */
+    {0x2c5620, 0x2c5620}, /* nnMain */
+    {0x653240, 0x653240}, /* entry set-up (debug_mode.c) */
+    {0x147f330, 0x147f330}, /* path formatter (newmodule_host.c) */
+    {0x1519430, 0x1519430}, /* hook self-test function (hook_host.c) */
+    {0x1780440, 0x1780440}, /* match controls set-up (debug_mode.c, room rollback: each player's own controls; 63 / 63 words) */
+    {0x1788260, 0x1788260}, /* player record builder (debug_mode.c) */
+    {0x17911dc, 0x17911dc}, /* return address of the room's waiting-stage record build (debug_mode.c; 43 / 43 words) */
+    {0x179e440, 0x179e440}, /* select screen table entry copy (debug_mode.c, R3 online: player 2's panel) */
+    {0x17df5f0, 0x17df5f0}, /* path sub-builder (newmodule_host.c) */
+    {0x17dfe50, 0x17dfe50}, /* path sub-builder 2 (newmodule_host.c) */
+    {0x1ea04d0, 0x1ea04b0}, /* formatter (newmodule_host.c) */
+    {0x22b67d4, 0x22b67b4}, /* worker return address (newmodule_host.c) */
+    {0x32384c0, 0x32384a0}, /* fighter picture path (newmodule_host.c) */
+    {0x3261d60, 0x3261d40}, /* name_id getter (newmodule_host.c) */
+    {0x353e330, 0x353e580}, /* path -> file index (newmodule_host.c) */
+    {0x35444c0, 0x3544710}, /* resource service inflate thread: start (loose_files.c) */
+    {0x3544d88, 0x3544fd8}, /* inflate thread call site (loose_files.c) */
+    {0x3544e18, 0x3545068}, /* inflate thread call site 2 (loose_files.c) */
+    {0x3545198, 0x35453e8}, /* inflate thread call site 3 (loose_files.c) */
+    {0x35456d8, 0x3545920}, /* and the end of its range (loose_files.c) */
+    {0x3548240, 0x3548490}, /* job runner (r1_ring.c, profile 2) */
+    {0x3549170, 0x35493c0}, /* worker kick 2 (r1_state.c) */
+    {0x354c720, 0x354c970}, /* worker kick (r1_state.c) */
+    {0x3559e08, 0x355a058}, /* allocation site of an 8 MB block (rb_learned.c) */
+    {0x355b540, 0x355b790}, /* EffectManager update (r1_ring.c, profile 2) */
+    {0x3569c70, 0x3569ec0}, /* pad sentinel reset (r1_ring.c, profile 2) */
+    {0x356d7a0, 0x356d9f0}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x3575c60, 0x3575eb0}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x3575fa0, 0x35761f0}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x35763c0, 0x3576610}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x3593c40, 0x3593e90}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x35b5c50, 0x35b5850}, /* ostringstream code (cxxrt_selftest.h) */
+    {0x35c13d0, 0x35c0fd0}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x36186d0, 0x36182d0}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x3618b80, 0x3618780}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x3618ef0, 0x3618af0}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x3619080, 0x3618c80}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x361d040, 0x361cc40}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x361e7e0, 0x361e3e0}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x3632850, 0x3632450}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x36676e0, 0x36672e0}, /* input poll (r1_ring.c, profile 2) */
+    {0x366d1f0, 0x366cdf0}, /* clock read return address (nnsdk.c, fixed seed) */
+    {0x366d388, 0x366cf88}, /* clock read return address (nnsdk.c, fixed seed) */
+    {0x36e6e00, 0x36e6a00}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x36f2814, 0x36f2414}, /* call site (os_threads.c) */
+    {0x36f2c00, 0x36f2800}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x36f2d40, 0x36f2940}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x36f6070, 0x36f5c70}, /* movie audio output Flush (nnmovie_mf.c), 0x114 bytes, the same in both */
+    {0x36f7410, 0x36f7010}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x3724a80, 0x3724680}, /* task tree walker (r1_ring.c, profile 2) */
+    {0x3747270, 0x3746e70}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x3747b7c, 0x374777c}, /* render loop call site (r1_state.c) */
+    {0x37494fc, 0x37490fc}, /* render loop call site, workers hold (r1_state.c) */
+    {0x3749598, 0x3749198}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x3749b24, 0x3749724}, /* render loop: run-ahead save point (r1_state.c) */
+    {0x374b4f8, 0x374b0f8}, /* render loop: preparation call (r1_state.c) */
+    {0x374b528, 0x374b128}, /* render loop: preparation call 2 (r1_state.c) */
+    {0x374b558, 0x374b158}, /* render loop: preparation call 3 (r1_state.c) */
+    {0x374c0d8, 0x374bcd8}, /* render loop: render call (r1_state.c) */
+    {0x374c398, 0x374bf98}, /* render loop: logic call (r1_state.c) */
+    {0x374c5b8, 0x374c1b8}, /* render loop: logic call 2 (r1_state.c) */
+    {0x374e000, 0x374dc00}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x375ea70, 0x375e670}, /* input dispatch (r1_ring.c, profile 2) */
+    {0x3760cf8, 0x37608f8}, /* allocation site of the 1.4 MB blocks (rb_learned.c) */
+    {0x37857f0, 0x37853f0}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x37a3ea0, 0x37a3aa0}, /* message text (newmodule_host.c) */
+    {0x37a3fc0, 0x37a3bc0}, /* message label exists (newmodule_host.c) */
+    {0x37f0590, 0x37f0190}, /* submission step (r1_state.c) */
+    {0x3816944, 0x3816544}, /* allocation site of the graphics 16 MB buffer (rb_learned.c) */
+    {0x3828300, 0x3827f00}, /* function with catch (...) (cxxrt_selftest.h) */
+    {0x382b690, 0x382b290}, /* call site in it */
+    {0x382cb34, 0x382c734}, /* its landing pad */
+    {0x3839a10, 0x3839610}, /* function with catch (std::ios_base::failure &) (cxxrt_selftest.h) */
+    {0x3839b94, 0x3839794}, /* call site in it */
+    {0x3839de8, 0x38399e8}, /* its landing pad */
+    {0x3864700, 0x3864300}, /* rollback re-run / snapshot ring (r1_ring.c, r1_state.c), test switches only */
+    {0x38697e0, 0x38693e0}, /* EH main test function (nnsdk2.c) */
+    {0x386fc30, 0x386f830}, /* graphics frame end (fighter_host.c, SSBU_DETERMINISTIC) */
+    {0x38fae10, 0x38faa10}, /* luaD_throw */
+    {0x38faf00, 0x38fab00}, /* luaD_rawrunprotected */
+    {0x392dc40, 0x392d840}, /* jemalloc posix_memalign (rb_learned.c) */
+    {0x392dce0, 0x392d8e0}, /* je_aligned_alloc (the game's memalign) */
+    {0x392dd80, 0x392d980}, /* jemalloc realloc (rb_learned.c) */
+    {0x392e590, 0x392e190}, /* free_default (the game's free) */
+    {0x392e8a0, 0x392e4a0}, /* jemalloc malloc_size (rb_learned.c) */
+    {0x39a3e70, 0x39a3a70}, /* zstd: free stream (nvn_vk_store.c) */
+    {0x39a4040, 0x39a3c40}, /* zstd: decompress stream (nvn_vk_store.c) */
+    {0x39bfb30, 0x39bf730}, /* raw copy of uncompressed files (loose_files.c) */
+};
+const char *game_build_name(void) { return g_game_build == GAME_13_0_2 ? "13.0.2" : g_game_build == GAME_13_0_5 ? "13.0.5" : "13.0.4"; }
 uint64_t ga(uint64_t a) {
     if (g_game_build < 0) { printf("\nGA: game address %llx asked for before main.elf was read: stopping\n", (unsigned long long)a); report_and_exit(8); }
     if (g_game_build == GAME_13_0_4 || a < GUEST_BASE || a >= GUEST_BASE + IMAGE_SIZE) return a;
     uint64_t o = a - GUEST_BASE;
-    if (o >= 0x39c8000) return a + 0x1000;            /* 13.0.4's read-only data, data and bss: one page later */
-    int lo = 0, hi = (int)(sizeof g_code_13_0_5 / sizeof g_code_13_0_5[0]) - 1;
+    if (g_game_build == GAME_13_0_2 && o >= 0x39c8000) return o >= 0x4f16000 ? a + 0x1000 : a;   /* 13.0.2: read-only data where 13.0.4's is, data and bss one page later */
+    if (o >= 0x39c8000) return a + 0x1000;            /* 13.0.4's read-only data, data and bss: one page later (13.0.5: the same) */
+    int b2 = g_game_build == GAME_13_0_2;
+    const uint64_t (*t)[2] = b2 ? g_code_13_0_2 : g_code_13_0_5;
+    int lo = 0, hi = (int)(b2 ? sizeof g_code_13_0_2 / sizeof g_code_13_0_2[0] : sizeof g_code_13_0_5 / sizeof g_code_13_0_5[0]) - 1;
     while (lo <= hi) {
         int mid = (lo + hi) / 2;
-        if (g_code_13_0_5[mid][0] == o) return GUEST_BASE + g_code_13_0_5[mid][1];
-        if (g_code_13_0_5[mid][0] < o) lo = mid + 1; else hi = mid - 1;
+        if (t[mid][0] == o) return GUEST_BASE + t[mid][1];
+        if (t[mid][0] < o) lo = mid + 1; else hi = mid - 1;
     }
-    printf("\nGA: the 13.0.4 code address %llx has no 13.0.5 counterpart in hostrt.c (g_code_13_0_5): stopping\n", (unsigned long long)a);
+    printf("\nGA: the 13.0.4 code address %llx has no %s counterpart in hostrt.c (%s): stopping\n", (unsigned long long)a, game_build_name(), b2 ? "g_code_13_0_2" : "g_code_13_0_5");
     report_and_exit(8);
     return a;
 }
@@ -155,7 +258,8 @@ static void load_layout(FILE *f, const char *elf) {
     g_main.text_size = load[0][1]; g_main.ro_start = load[1][0]; g_main.data_start = load[2][0]; g_main.file_image = load[2][0] + load[2][1];
     if (g_main.text_size == 0x39c7e90) g_game_build = GAME_13_0_4;
     else if (g_main.text_size == 0x39c8440) g_game_build = GAME_13_0_5;
-    else { fprintf(stderr, "%s: code size %#llx is not a build this runtime knows (13.0.4: 0x39c7e90, 13.0.5: 0x39c8440)\n", elf, (unsigned long long)g_main.text_size); exit(1); }
+    else if (g_main.text_size == 0x39c7a90) g_game_build = GAME_13_0_2;
+    else { fprintf(stderr, "%s: code size %#llx is not a build this runtime knows (13.0.4: 0x39c7e90, 13.0.5: 0x39c8440, 13.0.2: 0x39c7a90)\n", elf, (unsigned long long)g_main.text_size); exit(1); }
     if (load[2][0] + load[2][2] > IMAGE_SIZE) { fprintf(stderr, "%s: the image (%#llx bytes with bss) does not fit IMAGE_SIZE\n", elf, (unsigned long long)(load[2][0] + load[2][2])); exit(1); }
 }
 /* the dynamic section, from the image in memory: MOD0 at text + 4 gives its offset */
@@ -168,7 +272,7 @@ static void load_dynamic(void) {
         else if (tag == 6) g_main.symtab = v; else if (tag == 5) g_main.strtab = v; else if (tag == 25) g_main.init_array = v; else if (tag == 27) g_main.init_arraysz = v;
     }
     printf("main: build %s, text %#llx, data at %#llx, RELA %#llx / %#llx, JMPREL %#llx / %#llx, SYMTAB %#llx, INIT_ARRAY %#llx / %#llx\n",
-           g_game_build == GAME_13_0_5 ? "13.0.5" : "13.0.4", (unsigned long long)g_main.text_size, (unsigned long long)g_main.data_start,
+           game_build_name(), (unsigned long long)g_main.text_size, (unsigned long long)g_main.data_start,
            (unsigned long long)g_main.rela, (unsigned long long)g_main.relasz, (unsigned long long)g_main.jmprel, (unsigned long long)g_main.pltrelsz,
            (unsigned long long)g_main.symtab, (unsigned long long)g_main.init_array, (unsigned long long)g_main.init_arraysz);
 }

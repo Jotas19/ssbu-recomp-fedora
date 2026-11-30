@@ -1,0 +1,36 @@
+SSBU-RECOMP — nativo Fedora 43 (actualizado 30 nov 2026)
+========================================================
+Activo: recomp-os/ = upstream OpenSmash-Ultimate (github.com/OpenSmash-Ultimate/ssbu-recomp) + soporte dump 13.0.2,
+rama git fedora-1302. Compila en Fedora (build-linux/) y en Windows (build/) desde el mismo código.
+
+JUGAR
+-----
+  ./jugar-fedora.sh   (o menú GNOME: "Super Smash Bros. Ultimate (recomp)")
+  - Precarga en RAM la caché de shaders y binarios mientras arranca (SSBU_PREFETCH=0 la desactiva).
+  - Al inicio: pantalla "LOADING SHADERS" de unos segundos (todos los shaders a memoria) y después nada de tirones.
+    Si cambia el driver Mesa, la primera partida vuelve a preparar shaders (varios minutos, una vez).
+  - Logs: ~/.local/state/ssbu-recomp/ (10 últimos) + ~/.local/share/ssbu-recomp/last_run.log
+  - Variables útiles: SSBU_SKIP_MOVIES=1, SSBU_VOLUME=0..100, SSBU_HITCH=20, SSBU_VK_PREP=2 (rehacer shaders).
+  Config: recomp-os/build-linux/config/graphics.ini (F1 en juego) y controllers.ini. Saves: userdata/ (enlace).
+
+ESTRUCTURA
+----------
+  juego/        symlinks a XCI, update 13.0.2, DLCs, prod.keys
+  dump/         exefs + romfs 13.0.2
+  recomp-os/    código activo (worktree) + build-linux/ (binarios, cache/ de shaders ~2.7 GB)
+  recomp/       repositorio git principal (contiene .git; NO borrar: recomp-os depende de él).
+                Su checkout es la rama fedora-port = port propio antiguo, solo referencia.
+  userdata/     saves -> ~/.local/share/ssbu-recomp/userdata
+  PORT-FEDORA-PLAN.md  historia del port propio (oct 2026)
+
+ACTUALIZAR DESDE UPSTREAM
+-------------------------
+  cd recomp-os && git fetch opensmash && git merge opensmash/main    (rama fedora-1302)
+  Fedora:  deps/venv/bin/python scripts/setup.py --target linux --dump ../dump    (reanudable; ~1.5 h desde cero)
+           solo relink tras tocar runtime: añadir --from link
+  Windows: copiar la carpeta, ejecutar recomp-os\Install SSBU.bat (o python scripts\setup.py --dump ..\dump)
+
+LIMITACIONES
+------------
+- Online: no disponible aún en el build Linux.
+- Legal: todo sale de TU copia/keys/firmware. No compartir dump/, build*/, userdata/.

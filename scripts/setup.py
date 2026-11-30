@@ -53,8 +53,8 @@ import build_location  # noqa: E402  (the install location chosen in the install
 STEPS =['deps', 'stage', 'convert', 'modules', 'tables', 'lift', 'sdk', 'compile', 'nro', 'link', 'check']
 # The game builds this port handles, told apart by the size of main's code (the first segment of the converted dump).
 # 13.0.4 is the reference build: the game addresses written in the runtime are 13.0.4 addresses, and GA() (runtime/hostrt.c)
-# gives their 13.0.5 counterparts (docs/VERSIONS.md says how they were found). sdk is the same module in both builds.
-GAME_BUILDS = {0x39c7e90: '13.0.4', 0x39c8440: '13.0.5'}
+# gives their 13.0.5 and 13.0.2 counterparts (docs/VERSIONS.md says how they were found). sdk is the same module in all builds.
+GAME_BUILDS = {0x39c7e90: '13.0.4', 0x39c8440: '13.0.5', 0x39c7a90: '13.0.2'}
 SDK_TEXT_SIZE = 0x540950
 EXE = 'ssbu_native.exe'
 # what step_stage copies into build/work: (repository folder, folder in work, only files ending with)

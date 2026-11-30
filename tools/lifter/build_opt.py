@@ -58,6 +58,7 @@ OPTNONE_LINES = int(os.environ.get('RECOMP_OPTNONE_LINES', '20000'))
 TIME_LIMIT = float(os.environ.get('RECOMP_TIME_LIMIT', '180'))
 # Linux build: address-space limit per compiler, bytes (0: none). Set by limit_memory(): the most one compiler may get.
 MEM_LIMIT = 0
+STACK_LIMIT = 1 << 30            # Linux: each compiler's stack (prlimit --stack), see run_limited
 # Linux and macOS builds (RECOMP_TARGET linux / macos): the RAM all compilers share, bytes (0: no sharing, as on Windows).
 # Each compile reserves an estimate of what it needs before it starts (mem_estimate) and gives it back when it ends, so
 # the job count can follow the CPU threads while the few files that need many GB run with fewer beside them. On Linux the
@@ -179,7 +180,10 @@ def mem_release(n):
 
 
 def out_of_memory(code, out):
-    return MEM_LIMIT and code and ('out of memory' in out or 'bad_alloc' in out or 'Cannot allocate memory' in out or code < 0)
+    # a clang crash under the limit too: a stack that cannot grow into the address space dies in the deepest frame
+    # (MemorySSAUpdater::recursePhi, exit code 134) with no allocation failure in the output
+    return MEM_LIMIT and code and ('out of memory' in out or 'bad_alloc' in out or 'Cannot allocate memory' in out or code < 0
+                                   or 'frontend command failed' in out)
 
 
 OOM = 'out of memory'                    # run_limited's output when the memory limit stopped the compiler
@@ -190,7 +194,11 @@ def run_limited(cmd, limit, mem=0):
     output, seconds); the exit code is None when a limit stopped it, the output then OOM for memory and '' for time."""
     t = time.time()
     if MEM_LIMIT:
-        cmd = ['prlimit', '--as=%d' % (mem or MEM_LIMIT), '--'] + cmd      # util-linux; inherited by clang's -cc1 child
+        # util-linux; inherited by clang's -cc1 child. The stack too: the optimiser recurses deep on the giant functions
+        # (MemorySSAUpdater::recursePhi, 20 files of a 13.0.2 build on Fedora 43, clang 21) and the usual 8 MB overflows.
+        # The stack counts in the address space, so the limit is the reservation plus the stack (with the reservation
+        # alone the deep stack could not grow either: the same crash at 1.5 GB, a clean compile at 2 GB)
+        cmd = ['prlimit', '--as=%d' % ((mem or MEM_LIMIT) + STACK_LIMIT), '--stack=%d' % STACK_LIMIT, '--'] + cmd
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=(os.name != 'nt'))
     try:
         out, _ = p.communicate(timeout=limit)
@@ -434,7 +442,12 @@ def cmd_main(jobs):
         print('the game objects were compiled %s the inlined helpers: all %d are compiled again (once)' % ('with' if have == '1' else 'without', len(old)), flush=True)
         for n in old:
             os.remove(os.path.join(build.OBJ, n))
-    def order_key(n):                    # slowest first by the time it took before (same source and flags), else by size
+    # the stamp before the compile: a first build stopped half-way (Ctrl+C, a closed terminal) has objects of this setting
+    # and no stamp, and the next start would take them for objects from before inlining and compile them all again
+    os.makedirs(build.OBJ, exist_ok=True)
+    with open(stamp, 'w') as f:
+        f.write(want + chr(10))
+    def order_key(n):                   # slowest first by the time it took before (same source and flags), else by size
         h = hints(build.OBJ).get(n[:-2] + '.obj')
         size = os.path.getsize(os.path.join(build.GEN, n))
         if h and h[0] == hint_key(os.path.join(build.GEN, n)):
@@ -448,8 +461,6 @@ def cmd_main(jobs):
     report(build.OBJ)
     if rc:
         return rc
-    with open(stamp, 'w') as f:
-        f.write(want + chr(10))
     rc = build.build_game_dll()
     print('main: compile + link %.0fs' % (time.time() - t0))
     return rc
