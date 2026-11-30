@@ -20,6 +20,7 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PLAY_NAME = 'SSBU native.lnk'
 INSTALL_NAME = 'SSBU native - Installer.lnk'
+UPDATE_NAME = 'SSBU native - Update.lnk'           # fork: Update SSBU.bat (update from GitHub + rebuild what changed)
 
 _PS = r"""
 $ErrorActionPreference = 'Stop'
@@ -58,10 +59,13 @@ def plan(repo=REPO):
             'desc': 'Super Smash Bros. Ultimate, native PC build', 'icon': icon}
     inst = {'name': INSTALL_NAME, 'target': os.path.join(repo, 'Install SSBU.bat'), 'cwd': repo,
             'desc': 'Install, repair or update SSBU native', 'icon': logo + ',0' if os.path.isfile(logo) else ''}
+    upd = {'name': UPDATE_NAME, 'target': os.path.join(repo, 'Update SSBU.bat'), 'cwd': repo,
+           'desc': 'Update SSBU native from GitHub (only what changed is rebuilt)', 'icon': inst['icon']}
     over = [d for d in (os.environ.get('SSBU_SHORTCUT_DIRS') or '').split(os.pathsep) if d]
     if over:
-        return [dict(it, dir=d) for d in over for it in (play, inst)]
-    return [dict(play, dir='@desktop'), dict(play, dir='@programs'), dict(inst, dir='@programs')]
+        return [dict(it, dir=d) for d in over for it in (play, inst, upd)]
+    return [dict(play, dir='@desktop'), dict(upd, dir='@desktop'), dict(play, dir='@programs'), dict(inst, dir='@programs'),
+            dict(upd, dir='@programs')]
 
 
 def create_all(repo=REPO, dry=False):

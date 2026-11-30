@@ -404,15 +404,44 @@ def update_zip(a):
         shutil.rmtree(work, ignore_errors=True)
 
 
+def check(a):
+    """Fork: a quick look (a few seconds at most, nothing written) for Play SSBU.bat / jugar-fedora.sh: exit code 10 when
+    GitHub has a newer commit than this copy, 0 when up to date or when GitHub cannot be reached (the game starts anyway)."""
+    try:
+        sha = http('https://api.github.com/repos/%s/commits/%s' % (a.repo, a.branch), 'application/vnd.github.sha', timeout=5).decode().strip()
+    except (urllib.error.URLError, OSError, ValueError):
+        sha = ''
+    if not re.fullmatch(r'[0-9a-f]{40}', sha):
+        say('update check: GitHub could not be reached; going on with this version')
+        return 0
+    if os.path.exists(os.path.join(REPO_DIR, '.git')) and shutil.which('git'):
+        head = git('rev-parse', 'HEAD').stdout.strip()
+        if head == sha or git('merge-base', '--is-ancestor', sha, 'HEAD').returncode == 0:
+            say('update check: up to date (%s)' % head[:10])
+            return 0
+        local = head[:10]
+    else:
+        local = ((read_manifest() or {}).get('commit') or '')
+        if local == sha:
+            say('update check: up to date (%s)' % sha[:10])
+            return 0
+        local = local[:10] or 'unknown (never updated)'
+    say('UPDATE AVAILABLE: %s/%s is at %s, this copy at %s' % (a.repo, a.branch, sha[:10], local))
+    return 10
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--dry-run', action='store_true', help='show what would change, write nothing')
+    ap.add_argument('--check', action='store_true', help='only say whether a newer version exists (exit code 10), in seconds')
     ap.add_argument('--repo', default=DEFAULT_REPO, help='owner/name on GitHub (default %s)' % DEFAULT_REPO)
     ap.add_argument('--branch', default=DEFAULT_BRANCH)
     ap.add_argument('--force', action='store_true', help='ZIP mode: also overwrite/delete files you edited yourself (backed up first)')
     a = ap.parse_args()
     if not re.fullmatch(r'[\w.-]+/[\w.-]+', a.repo):
         die('--repo must look like owner/name')
+    if a.check:
+        return check(a)
     if os.path.exists(os.path.join(REPO_DIR, '.git')) and shutil.which('git'):
         update_git(a)
     else:

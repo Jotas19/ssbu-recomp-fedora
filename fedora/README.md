@@ -81,6 +81,17 @@ fedora/install-desktop.sh            # opcional: acceso "Super Smash Bros. Ultim
 - Variables útiles: `SSBU_SKIP_MOVIES=1` (sin intro), `SSBU_VOLUME=60`, `SSBU_HITCH=20` (registra los tirones),
   `SSBU_VK_PREP=2` (rehace la preparación de shaders). Las demás están en la cabecera de `jugar-fedora.sh`.
 
+## Actualizar (sin volver a descargar nada)
+
+- **Windows:** doble clic en **`Update SSBU.bat`**, o en el acceso **"SSBU native - Update"** (escritorio / Inicio).
+  Además, `Play SSBU.bat` avisa al arrancar cuando hay versión nueva y pregunta si actualizar (S/N; sin respuesta en
+  20 s, juega sin actualizar).
+- **Linux:** `fedora/actualizar.sh`, o **"SSBU-Recomp: actualizar"** en el menú (`install-desktop.sh` lo crea).
+  `jugar-fedora.sh` avisa con una notificación cuando hay versión nueva.
+
+Se descarga solo lo que cambió y se recompila solo lo necesario: segundos si cambió el lanzador, unos minutos si cambió
+el runtime. Saves, configuración, dump y caché de shaders no se tocan. Para saltar el aviso: `SSBU_NO_UPDATE_CHECK=1`.
+
 ## 6. Problemas
 
 - Logs: `~/.local/state/ssbu-recomp/` (las 10 últimas partidas) y `~/.local/share/ssbu-recomp/last_run.log`.

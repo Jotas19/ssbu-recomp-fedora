@@ -44,10 +44,20 @@ if [ "${SSBU_PREFETCH:-1}" = "1" ]; then
           -type f -print0 2>/dev/null | nice -n 5 xargs -0 -P8 -n1000 cat >/dev/null 2>&1 ) &
 fi
 
+# ¿hay versión nueva en GitHub? (unos segundos como mucho; sin internet sigue normal). SSBU_NO_UPDATE_CHECK=1 lo salta.
+if [ -z "$SSBU_NO_UPDATE_CHECK" ] && [ -x "$REPO/deps/venv/bin/python" ]; then
+    timeout 8 "$REPO/deps/venv/bin/python" "$REPO/scripts/update.py" --check >/dev/null 2>&1
+    if [ $? -eq 10 ]; then
+        MSG="Hay una versión nueva de SSBU-Recomp: ejecuta fedora/actualizar.sh (o \"SSBU-Recomp: actualizar\" en el menú)."
+        echo "*** $MSG"
+        command -v notify-send >/dev/null && notify-send -a SSBU-Recomp "Actualización disponible" "$MSG" 2>/dev/null
+    fi
+fi
+
 # pasar al juego las variables SSBU_* del entorno
 ENVS=()
 for v in $(env | sed -n 's/^\(SSBU_[A-Z0-9_]*\)=.*/\1/p'); do
-    case "$v" in SSBU_PREFETCH|SSBU_GAMEMODE|SSBU_USERDATA) continue ;; esac
+    case "$v" in SSBU_PREFETCH|SSBU_GAMEMODE|SSBU_USERDATA|SSBU_NO_UPDATE_CHECK) continue ;; esac
     ENVS+=(--env "$v=${!v}")
 done
 
