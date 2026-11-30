@@ -583,6 +583,15 @@ def step_dump(cx):
         why = [l.strip() for l in (tail or []) if l.strip()][-3:]      # the extractor's own last lines: the real reason
         raise Stop('the game files could not be unpacked (code %d): %s' % (rc, ' | '.join(why)),
                    'Check that prod.keys belongs to the same console as the game files, and that base and update are the same game.')
+    if not dump_ok(part):                                         # fork: the extractor said "ok" but data.arc is short: never accept it
+        arc = os.path.join(part, 'romfs', 'data.arc')
+        got = os.path.getsize(arc) / 2 ** 30 if os.path.isfile(arc) else 0.0
+        shutil.rmtree(part, ignore_errors=True)
+        free = shutil.disk_usage(BUILD).free / 2 ** 30
+        raise Stop('the unpacked game is incomplete: data.arc is %.1f GB (a whole one is about 16.4 GB); %.1f GB free on that '
+                   'disk now. The folder %s is removed so the next try starts clean.' % (got, free, part),
+                   'Free about 20 GB on that disk (and keep the window open until the end), then press Resume. If it happens again '
+                   'with space to spare, send build\\logs: base and update may be of different games or regions.')
     if os.path.isdir(out) and not dump_ok(out):
         os.replace(out, out + '.old_%d' % int(time.time()))      # an unfinished dump of an older run: kept aside, not deleted
     rebuilt = False
