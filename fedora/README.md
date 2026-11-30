@@ -91,8 +91,22 @@ fedora/install-desktop.sh            # opcional: acceso "Super Smash Bros. Ultim
 
 ## Windows
 
-El mismo código compila en Windows: `Install SSBU.bat` (instalador de un clic de upstream, ver `BUILDING.md`) o
-`fedora/a-windows.bat` copiado junto a `recomp-os\` y `dump\`.
+El mismo código compila en Windows con el instalador de un clic de upstream:
+
+1. En GitHub: **Code > Download ZIP** de **este** repositorio, y descomprímelo en una carpeta con unos 40 GB libres.
+2. Doble clic en **`Install SSBU.bat`**. Te pide tu juego (base + update) y tus `prod.keys`, y crea el dump por sí mismo.
+3. **Diferencia con upstream:** este fork cambia el runtime (13.0.2, co-op), así que no usa el "runtime precompilado"
+   de upstream y **compila todo en tu PC**. Para eso instala las *Microsoft C++ Build Tools* (te ofrece hacerlo por
+   winget, unos 6 GB) y tarda 1-2 h la primera vez. Es normal. El instalador reconoce el update 13.0.2 (v1835008) y
+   se actualiza desde este fork, no desde upstream.
+4. Para jugar: `Play SSBU.bat`, o el acceso directo que crea el instalador.
+
+- **Si tu dump es 13.0.4 o 13.0.5** y no necesitas el co-op, el
+  [repositorio original](https://github.com/OpenSmash-Ultimate/OpenSmash-Ultimate) instala más rápido: usa su runtime
+  precompilado y no necesita Build Tools.
+- **Si tu dump es 13.0.2**, necesitas este fork.
+- Estado: el build de 13.0.2 está probado en Linux (Fedora 43). En Windows usa el mismo código, pero **todavía no se ha probado**.
+  Si falla, `build\logs\` tiene el detalle.
 
 ## Licencia y aviso legal
 

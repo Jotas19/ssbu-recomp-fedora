@@ -38,8 +38,8 @@ import urllib.request
 import zipfile
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_REPO = 'Denkishi/ssbu-recomp'
-DEFAULT_BRANCH = 'main'
+DEFAULT_REPO = 'Jotas19/ssbu-recomp-fedora'      # this fork (upstream: OpenSmash-Ultimate/ssbu-recomp)
+DEFAULT_BRANCH = 'fedora-1302'
 MANIFEST = os.path.join('build', 'update_manifest.json')
 BACKUP = os.path.join('build', 'update_backup')
 # never written, never deleted (first path component, lower case; a trailing * is a prefix)

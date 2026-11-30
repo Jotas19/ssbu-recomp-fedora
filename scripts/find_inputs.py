@@ -26,9 +26,9 @@ import time
 
 APP_ID = 0x01006A800016E000                 # Super Smash Bros. Ultimate (base)
 UPDATE_ID = 0x01006A800016E800              # its update
-# update version number -> game build (docs/VERSIONS.md: 13.0.4 = v1966080, 13.0.5 = v2031616)
-BUILDS = {1966080: '13.0.4', 2031616: '13.0.5'}
-BUILD_ORDER = ['13.0.5', '13.0.4']          # newest first
+# update version number -> game build (docs/VERSIONS.md: 13.0.4 = v1966080, 13.0.5 = v2031616; fork: 13.0.2 = v1835008)
+BUILDS = {1835008: '13.0.2', 1966080: '13.0.4', 2031616: '13.0.5'}
+BUILD_ORDER = ['13.0.5', '13.0.4', '13.0.2']          # newest first
 GAME_EXT = ('.xci', '.nsp', '.nsz', '.xcz', '.nca')
 HUGE = 4 << 30                              # an .xci/.nsp this big and called Smash is a game even if its name has no id
 
@@ -250,7 +250,7 @@ def find_firmware(emus, extra_dirs):
 
 _TID = re.compile(r'\[(01[0-9A-Fa-f]{14})\]')
 _VER = re.compile(r'\[v(\d+)\]', re.I)
-_BUILD = re.compile(r'\b(13\.0\.[45])\b')
+_BUILD = re.compile(r'(?<![\d.])(13\.0\.[245])(?!\d)')      # also 'v13.0.2' in a name
 
 
 def _ids_from_package(path):
@@ -271,6 +271,31 @@ def _ids_from_package(path):
     for m in re.finditer(rb'([0-9a-fA-F]{32})\.tik', strings):
         ids.add(int(m.group(1)[:16], 16))
     return ids
+
+
+def _cnmt_version(path):
+    """Fork: the version of an .nsp from the plain-text .cnmt.xml most dumps carry (no keys needed). -> int or None."""
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(16)
+            if head[:4] != b'PFS0':
+                return None
+            count, strsize = struct.unpack('<II', head[4:12])
+            if count > 4096 or strsize > 1 << 20:
+                return None
+            ents = f.read(24 * count)
+            strings = f.read(strsize)
+            base = 16 + 24 * count + strsize
+            for i in range(count):
+                off, size, so = struct.unpack('<QQI', ents[i * 24:i * 24 + 20])
+                end = strings.find(b'\0', so)
+                if strings[so:end].endswith(b'.cnmt.xml') and size < 1 << 16:
+                    f.seek(base + off)
+                    v = re.search(rb'<Version>(\d+)</Version>', f.read(size))
+                    return int(v.group(1)) if v else None
+    except (OSError, struct.error):
+        return None
+    return None
 
 
 def classify_game_file(path):
@@ -307,11 +332,13 @@ def classify_game_file(path):
         return None
     v = _VER.search(name)
     version = int(v.group(1)) if v else None
+    if version is None and kind == 'update' and low.endswith('.nsp'):
+        version = _cnmt_version(path)
     build = BUILDS.get(version)
     if kind == 'update' and build is None:
         b = _BUILD.search(name) or _BUILD.search(os.path.basename(os.path.dirname(path)))
         build = b.group(1) if b else None
-        m2 = re.search(r'(?<!\d)130([45])(?!\d)', name)                   # e.g. update_1305.nsp
+        m2 = re.search(r'(?<!\d)130([245])(?!\d)', name)                   # e.g. update_1305.nsp
         if build is None and m2:
             build = '13.0.' + m2.group(1)
     ext = os.path.splitext(low)[1]
@@ -480,7 +507,7 @@ def pick_best(keys, firmware, base, updates, dlc, dumps):
         if 'base' not in best:
             miss.append('the base game')
         if 'update' not in best:
-            miss.append('an update 13.0.4 or 13.0.5')
+            miss.append('an update 13.0.2, 13.0.4 or 13.0.5')
         best['plan'] = 'missing: ' + ', '.join(miss)
     if 'firmware' not in best and 'dump' in best and not any(d.get('fonts') for d in dumps):
         best['firmware_note'] = 'no firmware or fonts found: the game stops at start without the system fonts'
@@ -516,7 +543,7 @@ def scan(extra=()):
     result['best'] = pick_best(keys, firmware, base, updates, dlc, dumps)
     unsupported = [u for u in updates if not u['build']]
     if unsupported:
-        result['notes'].append('%d update(s) of a version this port does not run (only 13.0.4 = v1966080 and 13.0.5 = v2031616)'
+        result['notes'].append('%d update(s) of a version this port does not run (only 13.0.2 = v1835008, 13.0.4 = v1966080 and 13.0.5 = v2031616)'
                                % len(unsupported))
     if any(g['needs_zstandard'] for g in games):
         result['notes'].append('.nsz/.xcz files need: pip install zstandard pycryptodome (tools/extract/nsz_to_nsp.py)')
@@ -538,7 +565,7 @@ def summary(r):
     section('Keys:', r['keys'], 'no prod.keys (put it in %USERPROFILE%\\.switch\\prod.keys, dump it from your own console)')
     section('Firmware / system fonts:', r['firmware'], 'none (a firmware folder of .nca files, or its sysdata\\fonts)')
     section('Base game:', r['base'], 'none')
-    section('Updates:', r['updates'], 'none (13.0.4 or 13.0.5 needed)')
+    section('Updates:', r['updates'], 'none (13.0.2, 13.0.4 or 13.0.5 needed)')
     lines.append('  DLC: %d package(s)%s' % (len(r['dlc']), ' (not needed to run: they only unlock their content, '
                                             'tools/audit/dlc_list.py writes config\\dlc.txt)' if r['dlc'] else ''))
     section('Extracted dumps:', r['dumps'], 'none')
