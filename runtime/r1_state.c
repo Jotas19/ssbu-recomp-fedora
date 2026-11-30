@@ -46,6 +46,8 @@ void r1_wrote(uint64_t a, uint64_t n) { (void)a; (void)n; }
 void r1_nosim(uint64_t a, uint64_t n) { (void)a; (void)n; }
 void r1_read_retry_note(void) {}
 void r1_register_heap(void) { r1_on(); }
+/* rb_rollback.c (R3) is not in the Linux build: net_relay.c's F2 statistics ask it only while rbn_started() */
+void rbn_stats(int *delay, int *last, int *maxk) { *delay = 0; *last = 0; *maxk = 0; }
 #else
 #include <stdio.h>
 #include <stdlib.h>

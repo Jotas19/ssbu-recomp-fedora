@@ -87,7 +87,26 @@ fedora/install-desktop.sh            # opcional: acceso "Super Smash Bros. Ultim
 - Para reportar un problema, `scripts/linux/collect_logs_linux.sh` crea un zip **sin** archivos del juego.
 - El juego se cierra al momento con código 7: faltan fuentes (ver "Fonts" en `BUILDING_LINUX.md`).
 - Ventana negra: busca líneas `nvn_vk:` en el log; `vulkaninfo --summary` tiene que mostrar tu GPU.
-- Online: todavía no funciona en el build de Linux.
+
+## Online
+
+Es el modo **Local Wireless** del juego, jugado por internet (ver `docs/ONLINE.md`). Viene **activado**: al arrancar, el
+juego entra al lobby público del proyecto. Entre Linux y Windows se puede jugar sin problema.
+
+1. Todos con **la misma versión** del juego (por ejemplo, 13.0.2 con este fork) y los mismos mods. Las salas de otra
+   versión se ven en la lista, pero no se puede entrar.
+2. Para jugar solo entre amigos, poned todos el mismo código de lobby: F1 → Experimental, o `online_code = <código>`
+   en `graphics.ini`.
+3. El anfitrión: Local Wireless → Crear sala. Los demás: Local Wireless → Lista de salas → entrar. El anfitrión acepta.
+
+En Linux (este fork):
+- Se conecta al lobby, la red virtual funciona y aparecen las salas: está probado.
+- Falta probar una partida completa entre dos PCs.
+- No hay UPnP: para usar el modo "Host a room" sin lobby hay que abrir el puerto UDP a mano. El lobby, que es lo
+  recomendado, no necesita abrir puertos.
+- El rollback netcode (experimental en upstream) solo está en Windows; en Linux se juega con el netcode del propio juego.
+
+Para desactivar el online: F1 → Experimental → Online play: OFF.
 
 ## Windows
 

@@ -13,6 +13,27 @@
 #ifndef NET_UPNP_C
 #define NET_UPNP_C
 
+#ifndef _WIN32
+/* Linux / macOS build: no COM. UPnP-IGD port mapping is not done there yet: HOST mode then needs UDP port forwarding
+ * by hand, or a lobby server (online_server / F1 -> Experimental -> Lobby server: no ports to open). */
+#include <stdint.h>
+#include <stdio.h>
+static int upnp_map_udp(uint16_t port, uint32_t lan_ip_host_order, const char *desc,
+                        char *ext_ip, size_t ext_n, char *why, size_t why_n)
+{
+    (void)port; (void)lan_ip_host_order; (void)desc;
+    if (ext_ip && ext_n) ext_ip[0] = 0;
+    if (why && why_n) snprintf(why, why_n, "not available in the Linux build: forward the UDP port on the router, or use a lobby server");
+    return 0;
+}
+static void upnp_unmap_udp(uint16_t port) { (void)port; }
+static int upnp_probe(char *why, size_t why_n)
+{
+    if (why && why_n) snprintf(why, why_n, "not available in the Linux build");
+    return 0;
+}
+#else
+
 #ifndef _WIN32_DCOM
 #define _WIN32_DCOM
 #endif
@@ -219,4 +240,5 @@ int main(int argc, char **argv)
     return 0;
 }
 #endif
+#endif /* _WIN32 */
 #endif /* NET_UPNP_C */
